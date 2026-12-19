@@ -10,11 +10,14 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ErenYeager1836/provenstrike/internal/authsession"
 	"github.com/ErenYeager1836/provenstrike/internal/crawl"
 	"github.com/ErenYeager1836/provenstrike/internal/detect"
 	"github.com/ErenYeager1836/provenstrike/internal/finding"
 	"github.com/ErenYeager1836/provenstrike/internal/graph"
+	"github.com/ErenYeager1836/provenstrike/internal/headless"
 	"github.com/ErenYeager1836/provenstrike/internal/ledger"
+	"github.com/ErenYeager1836/provenstrike/internal/oob"
 	"github.com/ErenYeager1836/provenstrike/internal/plan"
 	"github.com/ErenYeager1836/provenstrike/internal/probe"
 	"github.com/ErenYeager1836/provenstrike/internal/scope"
@@ -69,6 +72,10 @@ type Engine struct {
 	planner   plan.Planner
 	approver  Approver
 	maxRounds int
+	oob       *oob.Sink
+
+	headless   bool
+	chromePath string
 
 	mu       sync.Mutex
 	findings *finding.Set
@@ -85,12 +92,25 @@ type Options struct {
 	Approver  Approver
 	MaxRounds int
 	OnEvent   func(Event)
+	// OOB, when non-nil, is an out-of-band collaborator sink. The engine starts
+	// it for the run and registers the SSRF detector that uses it.
+	OOB *oob.Sink
+	// Headless enables optional endpoint discovery through a real headless
+	// browser (Chrome/Chromium over CDP), for JavaScript-rendered pages. It is
+	// skipped silently when no browser is installed. ChromePath overrides the
+	// browser binary that is searched for on PATH.
+	Headless   bool
+	ChromePath string
 }
 
 // New builds an engine.
 func New(p *scope.Policy, c *probe.Client, l *ledger.Ledger, g *graph.Graph, o Options) *Engine {
 	if o.Detectors == nil {
 		o.Detectors = detect.Default()
+	}
+	if o.OOB != nil {
+		// Register the SSRF detector that calls back to the collaborator sink.
+		o.Detectors = detect.NewRegistry(append(o.Detectors.All(), detect.SSRF{Sink: o.OOB})...)
 	}
 	if o.Planner == nil {
 		o.Planner = plan.Rule{}
@@ -105,7 +125,8 @@ func New(p *scope.Policy, c *probe.Client, l *ledger.Ledger, g *graph.Graph, o O
 		policy: p, client: c, ledger: l, graph: g,
 		detectors: o.Detectors, adapters: o.Adapters, runner: o.Runner,
 		planner: o.Planner, approver: o.Approver, maxRounds: o.MaxRounds,
-		findings: finding.NewSet(), emit: o.OnEvent,
+		findings: finding.NewSet(), emit: o.OnEvent, oob: o.OOB,
+		headless: o.Headless, chromePath: o.ChromePath,
 	}
 	return e
 }
@@ -144,6 +165,16 @@ func (e *Engine) Run(ctx context.Context, goal string) error {
 	e.graph.AddStep(graph.Step{Phase: graph.PhasePlan, Title: "run started", Detail: goal})
 	e.event("phase", "Scan started", goal)
 
+	// Bring up the out-of-band collaborator so the SSRF detector can confirm
+	// callbacks. If it cannot bind, SSRF simply goes unconfirmed.
+	if e.oob != nil {
+		if err := e.oob.Start(ctx); err != nil {
+			e.event("note", "Out-of-band collaborator unavailable", err.Error())
+		} else {
+			e.event("note", "Out-of-band collaborator listening", e.oob.BaseURL())
+		}
+	}
+
 	// Discover.
 	cr := crawl.New(e.client, e.graph, e.policy.MaxRequests/2)
 	e.event("phase", "Crawling in-scope targets", "")
@@ -153,6 +184,39 @@ func (e *Engine) Run(ctx context.Context, goal string) error {
 		byURL[t.URL] = t
 	}
 	e.event("note", fmt.Sprintf("Discovered %d endpoints", len(discovered)), "")
+
+	// Optional: drive a real headless browser to surface endpoints that only
+	// appear after a page's JavaScript runs. Discovery is additive and never
+	// fatal; the endpoints it finds are re-crawled through the scoped client, so
+	// scope and evidence recording are enforced exactly as for the static crawl.
+	if e.headless {
+		if bin, ok := headless.Find(e.chromePath); ok {
+			e.event("phase", "Headless browser discovery", bin)
+			hosts := e.scopeHosts()
+			extra, err := headless.Discover(ctx, bin, e.policy.Targets, hosts, 0)
+			if err != nil {
+				e.event("note", "Headless discovery incomplete", err.Error())
+			}
+			if len(extra) > 0 {
+				added := 0
+				for _, t := range cr.Crawl(ctx, extra, 1) {
+					if _, seen := byURL[t.URL]; !seen {
+						byURL[t.URL] = t
+						added++
+					}
+				}
+				if added > 0 {
+					discovered = discovered[:0]
+					for _, t := range byURL {
+						discovered = append(discovered, t)
+					}
+				}
+				e.event("note", fmt.Sprintf("Headless browser added %d endpoint(s)", added), "")
+			}
+		} else {
+			e.event("note", "Headless requested but no browser found", "install chromium or pass -chrome")
+		}
+	}
 
 	done := map[string]bool{}
 	var doneList []string
@@ -203,8 +267,30 @@ func (e *Engine) Run(ctx context.Context, goal string) error {
 		discovered = e.refreshTargets(byURL)
 	}
 
+	e.runSessionChecks(ctx)
+
 	e.finish(goal)
 	return nil
+}
+
+// runSessionChecks runs the stateful auth/session checks when the policy carries
+// an auth block, and records any confirmed findings.
+func (e *Engine) runSessionChecks(ctx context.Context) {
+	if e.policy.Auth == nil {
+		return
+	}
+	e.event("phase", "Testing session handling", "login, fixation and logout invalidation")
+	fs, err := authsession.Check(ctx, e.client, e.policy.Auth)
+	if err != nil {
+		e.event("note", "Session checks stopped", err.Error())
+		return
+	}
+	for _, f := range fs {
+		e.findings.Add(f)
+		e.graph.AddStep(graph.Step{Phase: graph.PhaseFinding, Title: f.Title, Detail: f.Severity.String(), AssetID: "endpoint:" + f.Location, Evidence: f.Evidence, Outcome: "confirmed"})
+		_, _ = e.ledger.Append("finding", f)
+		e.event("finding", f.Title, fmt.Sprintf("%s (%s) @ %s", f.Severity, f.Confidence, f.Location))
+	}
 }
 
 func (e *Engine) execute(ctx context.Context, a plan.Action, byURL map[string]detect.Target) {
@@ -327,6 +413,26 @@ func (e *Engine) availableToolNames() []string {
 		return nil
 	}
 	return e.runner.Available(e.adapters)
+}
+
+// scopeHosts lists the hostnames the headless browser may reach: the policy's
+// allowed hosts plus the hosts of the targets themselves.
+func (e *Engine) scopeHosts() []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(h string) {
+		if h != "" && !seen[h] {
+			seen[h] = true
+			out = append(out, h)
+		}
+	}
+	for _, h := range e.policy.AllowHosts {
+		add(h)
+	}
+	for _, t := range e.policy.Targets {
+		add(hostOf(t))
+	}
+	return out
 }
 
 func (e *Engine) originForHost(host string) string {

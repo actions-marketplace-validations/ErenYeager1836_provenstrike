@@ -12,11 +12,15 @@ Nothing is reported that provenstrike could not reproduce on demand.
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 [![Go](https://img.shields.io/github/go-mod/go-version/ErenYeager1836/provenstrike)](go.mod)
 
+[Architecture deep-dive](ARCHITECTURE.md) · [How it works](#how-it-works) · [Detectors](#detectors)
+
+![provenstrike demo](docs/demo.gif)
+
 </div>
 
 ---
 
-Autonomous pentest tools have an trust problem: an LLM decides something is a
+Autonomous pentest tools have a trust problem: an LLM decides something is a
 vulnerability, writes it up convincingly, and a human has to go re-check every
 claim. provenstrike is built the other way round. **The language model never
 decides a finding is real.** It only chooses what to probe next, from a fixed
@@ -62,6 +66,24 @@ append-only, hash-chained **evidence ledger** that anyone can verify later.
 > written authorisation statement and an expiry date, and it cannot act outside
 > the hosts, ports and paths that policy declares. See [SECURITY.md](SECURITY.md).
 
+## How it compares
+
+|  | provenstrike | Typical autonomous / LLM scanner | Typical DAST scanner |
+|---|---|---|---|
+| **Who decides a finding is real** | A deterministic replay verifier (marker + control) | The LLM that reported it | Signature / heuristic match |
+| **False-positive control** | Negative control required before anything is reported | Prompt-dependent | Tuning / manual triage |
+| **Audit trail** | Append-only, hash-chained, HMAC-sealable; report bound to chain head | Chat log / none | Scan log |
+| **Scope enforcement** | At the URL, method **and resolved IP at dial time** (DNS-rebind safe) | Usually URL-prefix | Usually URL-prefix |
+| **LLM** | Optimiser only — re-ranks a fixed menu; runs fully without one | Core decision-maker | — |
+| **Supply chain** | **Zero third-party deps, no `go.sum`**, one static binary | Large dependency tree | Large dependency tree |
+| **Tool isolation** | External tools in ephemeral hardened containers (ARTEX-style) | Varies | N/A |
+| **Headless / SPA** | Static JS discovery + optional real-browser CDP pass | Varies | Often none |
+
+The throughline: an LLM makes provenstrike *faster at choosing what to look at*,
+but it is never allowed to make provenstrike *wrong about what it found*.
+
+See [BENCHMARKS.md](BENCHMARKS.md) for a run against OWASP Juice Shop.
+
 ---
 
 ## Quick start
@@ -83,22 +105,37 @@ cd provenstrike && go build ./cmd/provenstrike
 
 ## How it works
 
-```
-                    ┌─────────── evidence ledger (hash-chained) ───────────┐
-                    │  every request · response · decision · finding       │
-                    └──────────────────────▲───────────────────────────────┘
-                                           │ append
-   ┌─────────┐   ┌──────────┐   ┌──────────┴─────────┐   ┌──────────────┐
-   │  crawl  │──▶│  planner │──▶│  scoped probe +     │──▶│   replay     │
-   │ (scope) │   │ LLM│rule │   │  detectors / tools  │   │   verifier   │
-   └─────────┘   └────▲─────┘   └──────────┬──────────┘   └──────┬───────┘
-        │             │  re-rank menu      │ candidates          │ confirm / drop
-        ▼             │                    ▼                     ▼
-   asset graph ◀──────┴──── exploration graph ◀──────────── findings (set)
+```mermaid
+flowchart TB
+    subgraph SCOPE["scope policy — enforced at the socket, at dial time"]
+      direction TB
+      C["Crawl<br/>endpoints, params, forms<br/>plus JavaScript / SPA endpoint discovery"]
+      P["Planner<br/>LLM re-ranks a fixed menu of<br/>scope-checked actions, never invents any"]
+      PR["Scoped probe<br/>detectors + external tools<br/>emit candidates"]
+      V{"Replay verifier<br/>fresh marker triggers?<br/>benign control stays quiet?"}
+      F["Confirmed finding"]
+      D["Dropped, never reported"]
+      OOB["OOB collaborator<br/>SSRF callback"]
+      C --> P --> PR --> V
+      V -- "reproduced, control clean" --> F
+      V -- "no repro / control fired" --> D
+      OOB -. out-of-band .-> V
+      F -. feeds next round .-> P
+    end
+    PR --> L[("Evidence ledger<br/>append-only, SHA-256 hash-chained")]
+    V --> L
+    F --> L
+    F --> AG["Asset graph<br/>what exists"]
+    V --> EG["Exploration graph<br/>what was tried, and why"]
+    F --> ST[("Run store<br/>history + diffing")]
 ```
 
 1. **Crawl** the in-scope targets, discovering endpoints, parameters and forms —
-   every fetch through the scoped client.
+   every fetch through the scoped client. The crawler is **SPA-aware**: it reads
+   inline scripts and same-origin JS bundles and extracts the URLs and paths a
+   single-page app's backend API is reached through, without executing any code.
+   For pages that only reveal their endpoints *after* their JavaScript runs, an
+   optional headless-browser pass (`-headless`, see below) renders the DOM.
 2. **Plan**: the planner is handed the current state and a *fixed menu* of legal,
    scope-checked actions. An LLM re-ranks and prunes that menu; it can never add
    to it. Without an LLM, a deterministic policy orders it.
@@ -117,21 +154,84 @@ produced, and why*. They are linked by anchors, so every finding traces back
 through the step that produced it to the asset it is bound to and the ledger
 entries that prove it.
 
+### Optional: headless-browser discovery
+
+The default crawler reads JavaScript statically, which misses endpoints a page
+only builds at runtime (a path assembled from fragments, a route injected into
+the DOM after render). Pass `-headless` to add a discovery pass driven by a real
+headless Chrome/Chromium over the **Chrome DevTools Protocol**:
+
+```sh
+provenstrike scan -policy engagement.json -headless          # auto-detect the browser
+provenstrike scan -policy engagement.json -headless -chrome /usr/bin/chromium
+```
+
+It is strictly **additive and optional** — skipped silently when no browser is
+installed, so the default build keeps its guarantee. The endpoints it finds are
+re-crawled through the scoped client, so scope and evidence recording apply to
+them exactly as to the static crawl, and the browser's own network is locked to
+the engagement's hosts (`--host-resolver-rules`) so it cannot wander off-scope.
+
+To honour the zero-dependency rule, the DevTools transport — a WebSocket — is
+implemented from scratch on top of the standard library in
+[`internal/headless`](internal/headless); there is no browser-automation
+dependency. See [ARCHITECTURE.md](ARCHITECTURE.md) for the full design.
+
 ## Detectors
 
 | Detector | Severity | Verified by |
 |---|---|---|
 | Reflected XSS | high | fresh-marker unencoded reflection + benign control |
 | Error-based SQL injection | critical | break (quote) raises DB error, balanced control does not |
+| Server-side request forgery | high | target calls our out-of-band collaborator with a fresh marker; a benign value does not |
 | Server-side template injection | critical | server evaluates `{{a*b}}` to the product; literal expression does not |
 | Path traversal / LFI | high | traversal payload returns `/etc/passwd`; benign filename does not |
 | CRLF / response header injection | medium | injected header appears via CR/LF; same value without CR/LF does not |
+| Session fixation | high | pre-auth session id stays valid and becomes authenticated after login, twice; a random id does not |
+| Logout invalidation | medium | pre-logout cookie still authenticates after logout, twice; an unauthenticated request does not |
+| Session id in URL | medium | session identifier observed in the query string (CWE-598) |
 | Open redirect | medium | `Location` replay to a random host + relative-path control |
 | CORS misconfiguration | high/medium | random origin reflected into ACAO |
 | Exposed files (`.env`, `.git`, …) | crit/high | content match + non-existent-sibling control |
 | Security headers (CSP, HSTS, framing, nosniff) | low/info | single-response observation |
 | Insecure cookie flags | low | `Set-Cookie` attribute analysis |
 | Directory listing | low | index signature |
+
+### Out-of-band confirmation (SSRF)
+
+Server-side request forgery can't be proven from the response the scanner
+receives — the forged request leaves the target on a different channel. So
+provenstrike runs a loopback **collaborator sink** for the duration of a scan,
+injects a URL that points at it carrying a fresh marker, and confirms the
+finding only when the target actually calls the sink with that marker (a benign,
+non-URL control value must not). If the target can't route back to the scanner
+host, SSRF simply goes unconfirmed — it is never falsely confirmed. Disable the
+collaborator with `-no-oob`.
+
+### Authenticated session testing (opt-in)
+
+Session fixation and logout invalidation are stateful: they need a login. Add an
+optional `auth` block to the policy and provenstrike will log in through the
+scoped client, then test the session lifecycle. A finding is confirmed only when
+the flaw reproduces **and** a control holds — a random session id must not look
+authenticated, and an unauthenticated request must not satisfy the auth signal —
+so a session is never mistaken for a page banner.
+
+```json
+"auth": {
+  "login_url": "https://app.example.com/login",
+  "login_page_url": "https://app.example.com/login",
+  "fields": { "username": "tester", "password": "..." },
+  "authed_url": "https://app.example.com/account",
+  "authed_sig": "Sign out",
+  "session_cookie": "sid",
+  "logout_url": "https://app.example.com/logout"
+}
+```
+
+`authed_sig` is any string the protected page shows only when logged in. All
+`auth` URLs must be in scope. Omit the block (the default) to skip these checks.
+See [examples/policy.auth.example.json](examples/policy.auth.example.json).
 
 External tool adapters (optional, `-tools`): **nmap** (service scan), **httpx**
 (fingerprint), **nuclei** (templates, medium+). A tool that isn't installed is
@@ -223,6 +323,26 @@ PROVENSTRIKE_LEDGER_KEY=... provenstrike verify -ledger run.ledger.jsonl
 ```
 
 If the reported head matches, not a single captured byte was altered.
+
+## Run history and diffing
+
+Every scan is saved to a local history (`.provenstrike/history` by default), so
+you can track a target over time and see exactly what changed — which is what
+turns a scanner into a regression gate. Findings are matched across runs by a
+stable identity (detector + location + parameter), so the diff is new vs fixed
+vs still-open, not a noisy text compare.
+
+```bash
+provenstrike scan -policy policy.json          # prints "since last scan: N new, M fixed"
+provenstrike history                            # list past runs for every scope
+provenstrike diff                               # new / fixed since the previous run
+provenstrike diff -from <run-id> -to <run-id>   # compare any two runs
+```
+
+Runs are compared only within the same scope (engagement id + target set), and
+the store is plain JSON files — no database. **This keeps provenstrike's
+zero-dependency, no-`go.sum` property:** persistence adds no external library.
+Disable it with `-store ""`.
 
 ## Configuration
 
