@@ -7,6 +7,82 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-26
+
+provenstrike stops at listing findings no longer: it now proves how they
+compose. A capability-based inference engine turns the confirmed findings into
+multi-hop attack chains — each hop an independently replayed finding — all the
+way to the impact they reach together.
+
+### Added
+- **Attack-chain correlation** (`internal/correlate`): a forward-chaining
+  inference engine that composes the *confirmed* findings into multi-hop attack
+  paths. Each finding grants abstract capabilities; curated, textbook
+  composition rules combine capabilities to a fixed point, and every terminal
+  impact reached (account takeover, cross-tenant data breach, credential-store
+  compromise, internal-network access via an SSRF allowlist bypass, credential
+  phishing, credential leak) is reconstructed as an ordered chain of confirmed
+  findings. Because it chains capabilities rather than finding-type pairs, it
+  finds paths of arbitrary depth (e.g. SQL injection → database read →
+  credential store → authenticate as anyone) and a new detector joins the chains
+  just by declaring what it grants. Every hop is an independently replayed
+  finding; inference adds interpretation, not new evidence, and a chain of fewer
+  than two findings is discarded. The pass is deterministic, so each chain is
+  logged to the tamper-evident ledger (`attack_chain`) and the exploration graph
+  during the run and recomputed identically for the report. Chains surface in
+  the terminal summary, Markdown, HTML, JSON, and SARIF
+  (`properties.attackChains`).
+
+## [0.3.0] - 2026-12-26
+
+Two new high-impact detectors that reach where LLM/DAST scanners rarely do —
+object-level authorization and GraphQL argument injection — plus project
+hardening.
+
+### Added
+- `THREAT_MODEL.md`: an auditable threat model — assets, trust boundaries, ten
+  threats mapped to code and tests, and the deliberate non-goals (no DoS, no
+  destructive payloads, no exploitation beyond proof).
+- CI now runs `govulncheck` (a toolchain tool, so the project stays zero-dep) to
+  track known standard-library CVEs.
+- **GraphQL argument injection (error-based SQLi).** When introspection is
+  readable, the GraphQL detector now reads the schema to find Query fields that
+  take a `String`/`ID` argument and tests error-based SQL injection through that
+  argument (CWE-89): a quote-break must raise a database error and a balanced
+  control must not. It reaches resolvers that query-string/form fuzzers never
+  touch, injects only where other arguments are optional, and is bounded to a
+  few fields. No batching/aliasing (DoS) probes.
+- **Broken object-level authorization (IDOR/BOLA) detector.** A new optional
+  second identity (`auth2`) enables a two-identity, cross-session access-control
+  test: provenstrike crawls as user A, collects the object URLs A accessed, and
+  confirms (CWE-639, OWASP API #1) only when user B receives A's exact object
+  twice while an unauthenticated control does not. Properly scoped endpoints stay
+  silent. Bounded to 40 objects, read-only GETs, cookies driven explicitly via
+  the `bola:` probe purpose.
+
+## [0.2.1] - 2026-12-26
+
+Showcase and validation for the v0.2.0 features — no behaviour changes to the
+scanner itself.
+
+### Changed
+- Refreshed the README demo GIF (`docs/demo.gif`) to show the v0.2.0 story end to
+  end: scan DVGA → GraphQL introspection confirmed → verify the ledger → sign an
+  attestation → verify it OFFLINE with the independent stdlib-only verifier.
+  `docs/demo.sh` reproduces it.
+
+### Added
+- `BENCHMARKS.md`: a second real-app run against the Damn Vulnerable GraphQL
+  Application — GraphQL introspection confirmed by replay (field suggestions
+  correctly not reported on a build that omits them), and the full sign/verify
+  chain exercised on the live run, verified by both provenstrike and the
+  independent stdlib-only verifier.
+- `ATTESTATION.md` specifies the signed-attestation format (bundle schema,
+  canonical signing bytes, ledger hash chain), and `examples/verify-attestation`
+  is an independent, standard-library-only verifier (zero provenstrike imports)
+  tested against genuine bundles — so the "verify offline, trust nobody"
+  property is demonstrably implementable by a third party.
+
 ## [0.2.0] - 2026-12-26
 
 Four features that push provenstrike past typical autonomous / LLM scanners,
@@ -118,7 +194,10 @@ all preserving zero external dependencies and the replay-verified contract.
   `provenstrike verify`, and the first detector set. Single Go binary, zero
   external dependencies, no `go.sum`.
 
-[Unreleased]: https://github.com/ErenYeager1836/provenstrike/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/ErenYeager1836/provenstrike/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/ErenYeager1836/provenstrike/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/ErenYeager1836/provenstrike/compare/v0.2.1...v0.3.0
+[0.2.1]: https://github.com/ErenYeager1836/provenstrike/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/ErenYeager1836/provenstrike/compare/v0.1.8...v0.2.0
 [0.1.8]: https://github.com/ErenYeager1836/provenstrike/compare/v0.1.7...v0.1.8
 [0.1.7]: https://github.com/ErenYeager1836/provenstrike/compare/v0.1.6...v0.1.7

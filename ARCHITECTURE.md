@@ -147,6 +147,12 @@ swapped finding fails. Keys are PEM-wrapped raw Ed25519 (seed for the private
 key); the whole package is `crypto/ed25519` + `crypto/sha256` + `encoding/pem`,
 no external signing library.
 
+The bundle format is specified in `ATTESTATION.md`, and
+`examples/verify-attestation` is an independent verifier (one stdlib-only Go
+file, no provenstrike imports) — the "verify offline, trust nobody" property is
+only real if someone other than provenstrike can implement it, so we ship one
+and test it against genuine bundles.
+
 ---
 
 ## The two graphs (`internal/graph`)
@@ -161,6 +167,40 @@ produced it to the asset it is bound to and the ledger entries that prove it.
 
 ---
 
+## Attack-chain correlation (`internal/correlate`)
+
+After the loop ends, the engine composes the confirmed findings into attack
+chains: ordered paths in which one weakness enables another until the whole
+reaches an impact no single finding carries alone.
+
+It is a small **forward-chaining inference engine over capabilities**. Each
+confirmed finding `provides` abstract capabilities (`script-execution-in-origin`,
+`cross-user-object-read`, `sql-execution`, `server-side-request-egress`, …). A
+curated set of composition rules maps sets of capabilities to a new one
+(`sql-execution` → `database-read`; `database-read` + `authenticated-application`
+→ `credential-store-compromise`). `solve` seeds the capabilities the findings
+grant and applies the rules to a fixed point; for every *terminal* capability
+reached it walks the derivation back to the confirmed findings that produced it,
+ordered entry→impact. Because it chains capabilities rather than finding-type
+pairs, it discovers multi-hop paths and composes any findings that fit — and a
+new detector joins the chains simply by declaring the capabilities it grants.
+
+The design keeps the central guarantee intact. `Correlate` is a pure,
+deterministic function of the finding set; only findings at `Confirmed`
+confidence are eligible, because a chain is only as sound as its weakest hop and
+every hop must already have survived replay-plus-control. A chain of fewer than
+two distinct findings is discarded — it would just be a finding. Inference adds
+interpretation, never a new unproven claim: the impact a chain names is a stated
+consequence of its hops, not a hop presented as proof. Each chain unions the
+ledger hashes of its hops, so it points at exactly the evidence that backs it.
+
+Because the pass is deterministic, the engine logs each chain to the ledger
+(`attack_chain` entries) and the exploration graph during the run, while the
+report recomputes the identical set for rendering — ledger and report always
+agree. The rule set is curated on purpose: an unsound chain is worse than none.
+
+---
+
 ## Detectors (`internal/detect`, `internal/authsession`)
 
 Each detector implements a small interface (`Key`, `Severity`, `NeedsParams`,
@@ -171,6 +211,11 @@ headers, cookie flags and session-id-in-URL. A **GraphQL** detector discovers an
 endpoint (at the target or the usual paths from the site root) and checks
 introspection and field-suggestion disclosure, each replay-verified with a
 benign control; it performs no batching/aliasing amplification (DoS) probes.
+When introspection is readable it also reads the schema (`injectableFields`) to
+find Query fields taking a `String`/`ID` argument and tests error-based SQL
+injection through that argument — a quote-break must raise a DB error and a
+balanced control must not — reaching resolvers that query-string/form fuzzers
+never touch, bounded to a few fields whose other arguments are optional.
 
 **Templates** (`LoadTemplates`) let a detector be added as a JSON file with no
 Go. A template describes a parameter injection, a response matcher and a benign
@@ -184,8 +229,9 @@ logs in before the crawl (`authsession.Login`) and installs the session cookie
 on the client via `SetSessionHeaders`, so the crawl and every detector reach the
 authenticated surface. It re-checks the session at each round and re-logs-in if
 it dropped. The session is carried on every probe *except* those whose purpose
-is prefixed `authsession:` — the stateful checks below, which must control their
-own cookies. Login failure is non-fatal: the scan proceeds unauthenticated.
+is prefixed `authsession:` or `bola:` — the stateful checks below, which must
+control their own cookies. Login failure is non-fatal: the scan proceeds
+unauthenticated.
 
 **Stateful session checks** (`internal/authsession`) don't fit the per-endpoint
 model, so they live apart and run only when the policy carries an opt-in `auth`
@@ -195,6 +241,18 @@ not auto-follow redirects, so cookie state is fully controlled) and test
 invalidation** (a pre-logout cookie still authenticates). Each confirms only
 when the flaw reproduces twice *and* a control holds — a random id must not
 authenticate; an unauthenticated request must not satisfy the auth signal.
+
+**Object-level authorization (IDOR/BOLA)** (`authsession.CheckBOLA`) runs when the
+policy adds a second identity, `auth2`. The engine crawls authenticated as A,
+collects the discovered object URLs that carry an id-like parameter
+(`collectBOLATargets`), and for each asks whether identity B can read A's object.
+The proof is three requests per object: A fetches its own object (must be
+object-specific — its body echoes the id), an unauthenticated control (if it
+returns the object, the resource is public, so nothing is reported), and B
+fetching A's object. It confirms (CWE-639) only when B receives A's exact body,
+twice, while the unauthenticated request does not. These requests use the `bola:`
+purpose, so the global session is never injected and every cookie is explicit.
+The check is bounded to 40 objects and issues read-only `GET`s.
 
 ### Adding a detector
 
@@ -251,13 +309,14 @@ property while still delivering the feature.
 | `probe` | Scoped, rate-limited, recording HTTP client; the `ScopedDialer` chokepoint. |
 | `crawl` | Breadth-first, scope-bound crawl; SPA/JS endpoint discovery. |
 | `detect` | The detectors and their reproduction recipes (incl. GraphQL). |
-| `authsession` | Stateful session-fixation / logout-invalidation checks. |
+| `authsession` | Stateful session-fixation / logout-invalidation checks, and the two-identity IDOR/BOLA check. |
 | `verify` | The replay verifier (marker + control). |
 | `oob` | Out-of-band collaborator sink for SSRF confirmation. |
 | `finding` | Finding / Candidate / Recipe / Severity / Confidence types. |
 | `ledger` | Append-only, hash-chained (optionally HMAC) evidence log. |
 | `attest` | Ed25519-signed, offline-verifiable attestations over a ledger. |
 | `graph` | The asset graph and the exploration graph. |
+| `correlate` | Composes confirmed findings into proven attack chains. |
 | `plan` | Planner interface; deterministic rule planner. |
 | `llm` | Provider-agnostic LLM client that re-ranks the fixed action menu. |
 | `tools` | External-tool adapters and container isolation. |

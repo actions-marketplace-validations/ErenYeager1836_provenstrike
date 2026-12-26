@@ -12,7 +12,7 @@ Nothing is reported that provenstrike could not reproduce on demand.
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 [![Go](https://img.shields.io/github/go-mod/go-version/ErenYeager1836/provenstrike)](go.mod)
 
-[Architecture deep-dive](ARCHITECTURE.md) · [How it works](#how-it-works) · [Detectors](#detectors)
+[Architecture deep-dive](ARCHITECTURE.md) · [Threat model](THREAT_MODEL.md) · [How it works](#how-it-works) · [Detectors](#detectors)
 
 ![provenstrike demo](docs/demo.gif)
 
@@ -64,7 +64,8 @@ append-only, hash-chained **evidence ledger** that anyone can verify later.
 
 > **Authorised testing only.** provenstrike refuses to run a policy without a
 > written authorisation statement and an expiry date, and it cannot act outside
-> the hosts, ports and paths that policy declares. See [SECURITY.md](SECURITY.md).
+> the hosts, ports and paths that policy declares. See [SECURITY.md](SECURITY.md)
+> and the [threat model](THREAT_MODEL.md) for the full safety design.
 
 ## How it compares
 
@@ -79,9 +80,11 @@ append-only, hash-chained **evidence ledger** that anyone can verify later.
 | **Supply chain** | **Zero third-party deps, no `go.sum`**, one static binary | Large dependency tree | Large dependency tree |
 | **Tool isolation** | External tools in ephemeral hardened containers (ARTEX-style) | Varies | N/A |
 | **Headless / SPA** | Static JS discovery + optional real-browser CDP pass | Varies | Often none |
-| **GraphQL** | Endpoint discovery + introspection & suggestion checks, replay-verified | Rarely | Rarely |
+| **GraphQL** | Discovery + introspection/suggestion checks **and error-based SQLi through schema-discovered arguments**, replay-verified | Rarely | Rarely |
 | **Custom detectors** | JSON templates, each held to the replay+control contract | Templates = one-shot matches | Vendor rules |
 | **Authenticated surface** | Logs in, carries the session on every probe, re-auths on drop | Varies | Often cookie-only |
+| **Object-level auth (IDOR/BOLA)** | Two identities; confirms user B reads user A's object, with an unauth control | Rarely / unsound | Rarely |
+| **Attack-chain correlation** | Composes **confirmed** findings into proven attack paths with an escalated impact; every hop is independently replayed | Flat list, or LLM-narrated chains with unproven hops | Flat list |
 
 The throughline: an LLM makes provenstrike *faster at choosing what to look at*,
 but it is never allowed to make provenstrike *wrong about what it found*.
@@ -93,7 +96,7 @@ See [BENCHMARKS.md](BENCHMARKS.md) for a run against OWASP Juice Shop.
 ## Quick start
 
 ```bash
-go install github.com/ErenYeager1836/provenstrike/cmd/provenstrike@latest
+go install github.com/ErenYeager1836/provenstrike/cmd/provenstrike@v0.4.0
 
 provenstrike init -o policy.json      # scaffold an engagement policy, then edit it
 provenstrike scan -policy policy.json # headless scan → report on stdout
@@ -202,6 +205,8 @@ dependency. See [ARCHITECTURE.md](ARCHITECTURE.md) for the full design.
 | Directory listing | low | index signature |
 | GraphQL introspection enabled | medium | schema returned on replay; plain data query (control) does not |
 | GraphQL field suggestions | low | "Did you mean …" on a misspelled field; a valid field (control) does not |
+| SQL injection via GraphQL argument | critical | a quote-break in a schema-discovered String/ID argument raises a DB error; a balanced control does not |
+| Broken object-level auth (IDOR/BOLA) | high | with two identities, user B receives user A's exact object twice; the same request unauthenticated does not (so it is access-controlled but not owner-scoped) |
 
 ### GraphQL
 
@@ -215,6 +220,15 @@ introspection off). Both go through the same confirm-or-drop replay contract:
 the signal must reproduce and a benign control query must stay quiet. provenstrike
 does **not** send batched/aliased amplification queries — those are
 denial-of-service probes, which it never performs.
+
+When introspection is readable, provenstrike goes a step further than schema
+disclosure: it reads the schema to find Query fields that take a `String`/`ID`
+argument and tests **error-based SQL injection through that argument**. A
+quote-break injected into the argument must raise a database error and a balanced
+control must not — the same contract the HTTP SQLi detector uses, but reaching a
+GraphQL resolver that query-string and form fuzzers never touch. It only injects
+into fields whose other arguments are optional (so the query is valid and
+actually executes), and it is bounded to a handful of fields.
 
 ### Out-of-band confirmation (SSRF)
 
@@ -259,6 +273,38 @@ banner.
 `authed_sig` is any string the protected page shows only when logged in. All
 `auth` URLs must be in scope. Omit the block (the default) to skip these checks.
 See [examples/policy.auth.example.json](examples/policy.auth.example.json).
+
+### Object-level authorization (IDOR / BOLA) with two identities
+
+Broken object-level authorization is the #1 entry on the OWASP API Security Top
+10, and it cannot be judged from a single session: you have to prove that *one
+user can read another user's object*. Add a **second identity** as `auth2` and
+provenstrike does exactly that. It crawls authenticated as identity A, collects
+the object URLs A legitimately accessed (those carrying an id-like parameter),
+then for each one runs a three-request proof:
+
+1. **A fetches its own object** — it must be object-specific (the body echoes the
+   id), not a shared dashboard.
+2. **Control: unauthenticated** — the same request with no session. If it returns
+   A's object, the resource is simply public, so nothing is reported.
+3. **B fetches A's object** — a *different* authenticated user makes the same
+   request. If B gets A's object back, byte for byte, and it reproduces, that is
+   a confirmed IDOR/BOLA (CWE-639): the object is access-controlled but ownership
+   is never enforced.
+
+A properly scoped endpoint (where B gets a 403 or its own object instead) is a
+true negative and stays silent — the control-first contract makes that automatic.
+
+```json
+"auth":  { "login_url": "…/login", "fields": { "user": "alice", "password": "…" },
+           "authed_url": "…/me", "authed_sig": "logged-in", "session_cookie": "sid" },
+"auth2": { "login_url": "…/login", "fields": { "user": "bob",   "password": "…" },
+           "authed_url": "…/me", "authed_sig": "logged-in", "session_cookie": "sid" }
+```
+
+`auth2` requires `auth`, runs read-only `GET`s on object URLs the crawl already
+found, and is bounded (at most 40 objects). Omit it to skip the cross-identity
+check. See [examples/policy.bola.example.json](examples/policy.bola.example.json).
 
 External tool adapters (optional, `-tools`): **nmap** (service scan), **httpx**
 (fingerprint), **nuclei** (templates, medium+). A tool that isn't installed is
@@ -318,7 +364,7 @@ jobs:
   scan:
     runs-on: ubuntu-latest
     steps:
-      - uses: ErenYeager1836/provenstrike@v0.1.8
+      - uses: ErenYeager1836/provenstrike@v0.4.0
         with:
           target: https://staging.example.com/
           authorized-by: Platform Security
@@ -351,6 +397,59 @@ hosts are refused and logged) and appended to the evidence ledger as a
 `proxy_exchange` — credentials and cookies redacted. HTTPS is intercepted with
 leaf certificates minted on the fly and signed by the local CA. The ledger it
 writes is verified by the same `provenstrike verify`.
+
+## Attack chains
+
+A list of findings undersells the risk: the real impact is often what several
+of them do *together*. After verification, provenstrike correlates the
+**confirmed** findings into attack chains — ordered paths where one weakness
+enables the next until the whole reaches an impact no single finding carries
+alone.
+
+It works by **forward-chaining inference over capabilities**. Each confirmed
+finding grants the attacker abstract capabilities (run script in the origin,
+read arbitrary objects, execute SQL, make the server fetch a URL, …). A small,
+curated set of textbook composition rules says which capabilities, taken
+together, yield a new and usually greater one. The engine applies those rules to
+a fixed point, and whenever it reaches a *terminal* capability that represents
+real impact — account takeover, a cross-tenant data breach, credential-store
+compromise, internal-network access — it reconstructs the chain of confirmed
+findings that got there. Because it chains capabilities rather than hard-coded
+pairs, it finds **multi-hop** paths (e.g. SQL injection → database read →
+credential store → authenticate as anyone) and composes any findings that fit,
+rather than only the combinations someone thought to enumerate.
+
+The inference never weakens the core promise. A chain is only ever built from
+findings that were already reproduced with a fresh marker and a passing negative
+control, and only those at `confirmed` confidence are eligible — a chain is only
+as sound as its weakest hop. Inference adds the interpretation ("these proven
+facts compose into this attack"), not new evidence; the impact a chain names is
+stated as a consequence, never a hop dressed up as proof. The pass is
+deterministic, so the chains written to the tamper-evident ledger during the run
+and the chains shown in the report are identical, and each chain points at the
+union of its hops' ledger entries.
+
+Composition rules shipped today, all textbook, all host-scoped:
+
+- **Account takeover** — reflected XSS + a session cookie without `HttpOnly`:
+  injected script reads `document.cookie`, steals the session, and acts as the victim.
+- **Cross-tenant data breach** — broken object-level authorization + a
+  session-handling weakness (fixation, missing logout invalidation, or a session
+  id in the URL): the session gives a foothold, the IDOR turns it into bulk data
+  exposure across accounts.
+- **Credential-store compromise** — SQL injection (classic or through a GraphQL
+  argument) on a host other confirmed findings show is an authenticated app: the
+  injection reaches the credential store behind the login → authenticate as anyone.
+- **Internal-network access** — SSRF + an open redirect: the redirect defeats the
+  SSRF destination allowlist, reaching internal-only services and metadata endpoints.
+- **Credential phishing** — an open redirect on a trusted authenticated domain:
+  its own URL redirects users to attacker infrastructure for credential/token theft.
+- **Credential leak** — an exposed secret (`.env`, `.git`, a path-traversal file
+  read) on an authenticated app: the disclosed secrets likely include live credentials.
+
+New detectors feed the chains automatically — a finding only has to declare which
+capabilities it grants. Chains appear in the terminal summary, the Markdown and
+HTML reports (a numbered hop path with the realized impact), and the JSON/SARIF output.
 
 ## Reports
 
@@ -402,6 +501,17 @@ signature **and** that the evidence file on disk still matches what was signed �
 so a tampered ledger or a swapped finding fails, and `-pubkey` pins the exact
 signer you trust. Ed25519 + SHA-256 + PEM, all Go stdlib: nothing extra to trust
 in the supply chain.
+
+The format is specified in [ATTESTATION.md](ATTESTATION.md), and
+[`examples/verify-attestation`](examples/verify-attestation/main.go) is a
+**fully independent verifier — one Go file, standard library only, zero
+provenstrike imports** — so a client or auditor can verify a bundle without
+trusting or installing provenstrike at all:
+
+```bash
+cd examples/verify-attestation
+go run . -bundle ../../run.ledger.attestation.json -ledger ../../run.ledger.jsonl -pubkey ../../signer.pub
+```
 
 ## Run history and diffing
 
