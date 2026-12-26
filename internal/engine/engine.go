@@ -77,6 +77,8 @@ type Engine struct {
 	headless   bool
 	chromePath string
 
+	authCookie string // active authenticated-scan session ("name=value"), if any
+
 	mu       sync.Mutex
 	findings *finding.Set
 	events   []Event
@@ -101,6 +103,9 @@ type Options struct {
 	// browser binary that is searched for on PATH.
 	Headless   bool
 	ChromePath string
+	// ExtraDetectors are appended to the registry (for example, detectors loaded
+	// from declarative templates).
+	ExtraDetectors []detect.Detector
 }
 
 // New builds an engine.
@@ -111,6 +116,9 @@ func New(p *scope.Policy, c *probe.Client, l *ledger.Ledger, g *graph.Graph, o O
 	if o.OOB != nil {
 		// Register the SSRF detector that calls back to the collaborator sink.
 		o.Detectors = detect.NewRegistry(append(o.Detectors.All(), detect.SSRF{Sink: o.OOB})...)
+	}
+	if len(o.ExtraDetectors) > 0 {
+		o.Detectors = detect.NewRegistry(append(o.Detectors.All(), o.ExtraDetectors...)...)
 	}
 	if o.Planner == nil {
 		o.Planner = plan.Rule{}
@@ -175,6 +183,11 @@ func (e *Engine) Run(ctx context.Context, goal string) error {
 		}
 	}
 
+	// Authenticated scan: log in before crawling so the crawl and every
+	// detector reach the authenticated surface. The session cookie is carried on
+	// all probes except the stateful session checks (which manage their own).
+	e.authenticate(ctx)
+
 	// Discover.
 	cr := crawl.New(e.client, e.graph, e.policy.MaxRequests/2)
 	e.event("phase", "Crawling in-scope targets", "")
@@ -226,6 +239,7 @@ func (e *Engine) Run(ctx context.Context, goal string) error {
 		if ctx.Err() != nil {
 			break
 		}
+		e.ensureSession(ctx) // keep the authenticated session alive across rounds
 		st := e.state(goal, discovered, availTools, doneList)
 		if st.RequestsLeft <= 0 {
 			e.event("note", "Request budget exhausted", "")
@@ -271,6 +285,49 @@ func (e *Engine) Run(ctx context.Context, goal string) error {
 
 	e.finish(goal)
 	return nil
+}
+
+// authenticate logs in once (when the policy carries an auth block) and installs
+// the session cookie on the client so the whole scan runs authenticated. A
+// failed or unauthenticated login is not fatal: the scan proceeds unauthenticated.
+func (e *Engine) authenticate(ctx context.Context) {
+	if e.policy.Auth == nil || e.policy.Auth.LoginURL == "" {
+		return
+	}
+	ck, ok, err := authsession.Login(ctx, e.client, e.policy.Auth)
+	if err != nil {
+		e.event("note", "Authenticated scan: login failed", err.Error())
+		return
+	}
+	if !ok {
+		e.event("note", "Authenticated scan: login did not authenticate", "scanning unauthenticated")
+		return
+	}
+	e.authCookie = ck
+	e.client.SetSessionHeaders(map[string]string{"Cookie": ck})
+	e.event("note", "Authenticated scan: logged in", "session carried on all probes")
+	_, _ = e.ledger.Append("auth_login", map[string]any{"login_url": e.policy.Auth.LoginURL, "authed_url": e.policy.Auth.AuthedURL})
+}
+
+// ensureSession re-logs-in if the authenticated session has dropped, so a scan
+// that outlives its session keeps covering the authenticated surface.
+func (e *Engine) ensureSession(ctx context.Context) {
+	if e.authCookie == "" {
+		return
+	}
+	ok, err := authsession.Authed(ctx, e.client, e.policy.Auth, e.authCookie)
+	if err == nil && ok {
+		return
+	}
+	ck, ok, err := authsession.Login(ctx, e.client, e.policy.Auth)
+	if err != nil || !ok {
+		e.event("note", "Authenticated scan: session lost, re-login failed", "continuing with remaining access")
+		return
+	}
+	e.authCookie = ck
+	e.client.SetSessionHeaders(map[string]string{"Cookie": ck})
+	e.event("note", "Authenticated scan: re-authenticated", "session had dropped")
+	_, _ = e.ledger.Append("auth_relogin", map[string]any{"login_url": e.policy.Auth.LoginURL})
 }
 
 // runSessionChecks runs the stateful auth/session checks when the policy carries

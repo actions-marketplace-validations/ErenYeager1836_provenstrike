@@ -130,6 +130,25 @@ actually sent).
 
 ---
 
+## Signed attestations (`internal/attest`)
+
+The ledger establishes **integrity** — nothing was altered. An attestation adds
+**authenticity** — who produced it — in a portable file that verifies offline.
+`attest sign` reads a finished ledger, re-verifies its chain, and signs a compact
+JSON statement committing to the ledger's SHA-256, entry count, chain head and
+replay-confirmed findings. The signature is Ed25519; the public key travels in
+the bundle, and its key id is `hex(sha256(pub))`.
+
+`attest verify` re-derives the signed bytes from the parsed statement (so
+reformatting the file is harmless), checks the Ed25519 signature, optionally
+pins an expected signer, and — given the ledger — re-checks that the file on
+disk still matches the attested digest, head and count. A tampered ledger or a
+swapped finding fails. Keys are PEM-wrapped raw Ed25519 (seed for the private
+key); the whole package is `crypto/ed25519` + `crypto/sha256` + `encoding/pem`,
+no external signing library.
+
+---
+
 ## The two graphs (`internal/graph`)
 
 - The **asset graph** records *what exists*: hosts, endpoints, parameters,
@@ -148,7 +167,25 @@ Each detector implements a small interface (`Key`, `Severity`, `NeedsParams`,
 `Run`) and, for active checks, returns candidates carrying a Recipe. Built-ins
 cover reflected XSS, error-based SQLi, SSTI, path traversal / LFI, CRLF, open
 redirect, CORS, SSRF (out-of-band), exposed files, directory listing, security
-headers, cookie flags and session-id-in-URL.
+headers, cookie flags and session-id-in-URL. A **GraphQL** detector discovers an
+endpoint (at the target or the usual paths from the site root) and checks
+introspection and field-suggestion disclosure, each replay-verified with a
+benign control; it performs no batching/aliasing amplification (DoS) probes.
+
+**Templates** (`LoadTemplates`) let a detector be added as a JSON file with no
+Go. A template describes a parameter injection, a response matcher and a benign
+control; `ParseTemplate` validates it and adapts it to the `Detector` interface,
+building the same replay recipe the built-ins use. A template with no control
+can only reach `firm` — it is never promoted to `confirmed` without a passing
+control. Templates are appended to the registry via `engine.Options.ExtraDetectors`.
+
+**Authenticated scanning.** When the policy carries an `auth` block, the engine
+logs in before the crawl (`authsession.Login`) and installs the session cookie
+on the client via `SetSessionHeaders`, so the crawl and every detector reach the
+authenticated surface. It re-checks the session at each round and re-logs-in if
+it dropped. The session is carried on every probe *except* those whose purpose
+is prefixed `authsession:` — the stateful checks below, which must control their
+own cookies. Login failure is non-fatal: the scan proceeds unauthenticated.
 
 **Stateful session checks** (`internal/authsession`) don't fit the per-endpoint
 model, so they live apart and run only when the policy carries an opt-in `auth`
@@ -213,12 +250,13 @@ property while still delivering the feature.
 | `scope` | Engagement policy: parse, validate, and the host/IP/port/path checks. |
 | `probe` | Scoped, rate-limited, recording HTTP client; the `ScopedDialer` chokepoint. |
 | `crawl` | Breadth-first, scope-bound crawl; SPA/JS endpoint discovery. |
-| `detect` | The detectors and their reproduction recipes. |
+| `detect` | The detectors and their reproduction recipes (incl. GraphQL). |
 | `authsession` | Stateful session-fixation / logout-invalidation checks. |
 | `verify` | The replay verifier (marker + control). |
 | `oob` | Out-of-band collaborator sink for SSRF confirmation. |
 | `finding` | Finding / Candidate / Recipe / Severity / Confidence types. |
 | `ledger` | Append-only, hash-chained (optionally HMAC) evidence log. |
+| `attest` | Ed25519-signed, offline-verifiable attestations over a ledger. |
 | `graph` | The asset graph and the exploration graph. |
 | `plan` | Planner interface; deterministic rule planner. |
 | `llm` | Provider-agnostic LLM client that re-ranks the fixed action menu. |
@@ -231,7 +269,7 @@ property while still delivering the feature.
 | `run` | Assembles a complete scan from a policy for the CLI and server. |
 
 `cmd/provenstrike` is the CLI (`init`, `scan`, `serve`, `proxy`, `verify`,
-`report`, `history`, `diff`).
+`report`, `history`, `diff`, `keygen`, `attest`).
 
 ---
 

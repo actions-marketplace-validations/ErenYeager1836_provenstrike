@@ -73,11 +73,15 @@ append-only, hash-chained **evidence ledger** that anyone can verify later.
 | **Who decides a finding is real** | A deterministic replay verifier (marker + control) | The LLM that reported it | Signature / heuristic match |
 | **False-positive control** | Negative control required before anything is reported | Prompt-dependent | Tuning / manual triage |
 | **Audit trail** | Append-only, hash-chained, HMAC-sealable; report bound to chain head | Chat log / none | Scan log |
+| **Portable proof** | Ed25519-signed attestation, verifiable **offline** against the evidence | None | None |
 | **Scope enforcement** | At the URL, method **and resolved IP at dial time** (DNS-rebind safe) | Usually URL-prefix | Usually URL-prefix |
 | **LLM** | Optimiser only — re-ranks a fixed menu; runs fully without one | Core decision-maker | — |
 | **Supply chain** | **Zero third-party deps, no `go.sum`**, one static binary | Large dependency tree | Large dependency tree |
 | **Tool isolation** | External tools in ephemeral hardened containers (ARTEX-style) | Varies | N/A |
 | **Headless / SPA** | Static JS discovery + optional real-browser CDP pass | Varies | Often none |
+| **GraphQL** | Endpoint discovery + introspection & suggestion checks, replay-verified | Rarely | Rarely |
+| **Custom detectors** | JSON templates, each held to the replay+control contract | Templates = one-shot matches | Vendor rules |
+| **Authenticated surface** | Logs in, carries the session on every probe, re-auths on drop | Varies | Often cookie-only |
 
 The throughline: an LLM makes provenstrike *faster at choosing what to look at*,
 but it is never allowed to make provenstrike *wrong about what it found*.
@@ -196,6 +200,21 @@ dependency. See [ARCHITECTURE.md](ARCHITECTURE.md) for the full design.
 | Security headers (CSP, HSTS, framing, nosniff) | low/info | single-response observation |
 | Insecure cookie flags | low | `Set-Cookie` attribute analysis |
 | Directory listing | low | index signature |
+| GraphQL introspection enabled | medium | schema returned on replay; plain data query (control) does not |
+| GraphQL field suggestions | low | "Did you mean …" on a misspelled field; a valid field (control) does not |
+
+### GraphQL
+
+provenstrike discovers a GraphQL endpoint — at the target, or at the usual paths
+(`/graphql`, `/api/graphql`, …) probed once from the site root — by confirming a
+`{__typename}` query returns a GraphQL response. It then checks two
+GraphQL-specific exposures that classic DAST and form-oriented scanners miss:
+**introspection** left enabled (the whole schema is downloadable) and **field
+suggestions** (the "Did you mean …" hints that leak schema names even with
+introspection off). Both go through the same confirm-or-drop replay contract:
+the signal must reproduce and a benign control query must stay quiet. provenstrike
+does **not** send batched/aliased amplification queries — those are
+denial-of-service probes, which it never performs.
 
 ### Out-of-band confirmation (SSRF)
 
@@ -208,14 +227,22 @@ non-URL control value must not). If the target can't route back to the scanner
 host, SSRF simply goes unconfirmed — it is never falsely confirmed. Disable the
 collaborator with `-no-oob`.
 
-### Authenticated session testing (opt-in)
+### Authenticated scanning & session testing (opt-in)
 
-Session fixation and logout invalidation are stateful: they need a login. Add an
-optional `auth` block to the policy and provenstrike will log in through the
-scoped client, then test the session lifecycle. A finding is confirmed only when
-the flaw reproduces **and** a control holds — a random session id must not look
-authenticated, and an unauthenticated request must not satisfy the auth signal —
-so a session is never mistaken for a page banner.
+Most of an app's attack surface is behind a login. Add an optional `auth` block
+to the policy and provenstrike will **log in before crawling and carry the
+session on every probe**, so the crawl and every detector reach the
+authenticated surface. It keeps the session alive across planning rounds and
+re-authenticates automatically if the session drops mid-scan. A failed login is
+never fatal — the scan continues unauthenticated.
+
+The same `auth` block also drives the stateful **session checks** — session
+fixation and logout invalidation. Those run on their own pristine cookies (the
+global session is never injected into them), so their controls stay sound: a
+finding is confirmed only when the flaw reproduces **and** a control holds — a
+random session id must not look authenticated, and an unauthenticated request
+must not satisfy the auth signal — so a session is never mistaken for a page
+banner.
 
 ```json
 "auth": {
@@ -247,6 +274,34 @@ Each container runs with `--read-only --cap-drop ALL --security-opt
 no-new-privileges --user 10001 --pids-limit 256 --memory 512m --cpus 1` and no
 host mounts. The host is scope-checked **before** any container is started.
 
+### Extend with templates — new detectors, no Go, still verified
+
+Add a detector by dropping a JSON file in a directory — no recompile:
+
+```bash
+provenstrike scan -policy policy.json -templates ./templates
+```
+
+```json
+{
+  "id": "sql-error",
+  "severity": "critical",
+  "cwe": "CWE-89",
+  "inject": "{{base}}'",
+  "match": { "body_contains_any": ["sqlite_error", "you have an error in your sql syntax"] },
+  "control": "{{base}}"
+}
+```
+
+The crucial difference from a Nuclei-style template: a provenstrike template is
+**not a one-shot match**. The engine turns it into the same replay recipe every
+built-in uses — the `inject` payload must reproduce the `match`, and the benign
+`control` value must **not** — so a template finding is confirmed-or-dropped,
+never a raw signature hit. `{{marker}}` (a fresh per-probe token) makes
+reflection checks specific; a template without a `control` can only reach
+`firm`. Templates run through the scoped client and the ledger like everything
+else. Format and examples: [templates/README.md](templates/README.md).
+
 ## Use it in CI — the GitHub Action
 
 Scan a staging URL on every push and send confirmed findings to GitHub code
@@ -263,7 +318,7 @@ jobs:
   scan:
     runs-on: ubuntu-latest
     steps:
-      - uses: ErenYeager1836/provenstrike@v0.1.0
+      - uses: ErenYeager1836/provenstrike@v0.1.8
         with:
           target: https://staging.example.com/
           authorized-by: Platform Security
@@ -323,6 +378,30 @@ PROVENSTRIKE_LEDGER_KEY=... provenstrike verify -ledger run.ledger.jsonl
 ```
 
 If the reported head matches, not a single captured byte was altered.
+
+## Signed attestations — proof a third party can verify offline
+
+The ledger proves **integrity** (nothing was altered). An attestation adds
+**authenticity** (who produced it) in a small, portable file a client, auditor
+or CI gate can verify with no network and no trust in provenstrike.
+
+```bash
+provenstrike keygen -o signer                     # Ed25519 keypair (signer.key / signer.pub)
+provenstrike attest sign   -ledger run.ledger.jsonl -key signer.key -report run.json
+provenstrike attest verify -bundle run.ledger.attestation.json \
+                           -ledger run.ledger.jsonl -pubkey signer.pub
+# SIGNATURE OK — signed by key id 2a01740b…
+#   signer matches the pinned public key
+#   attests ledger run.ledger.jsonl — 98 entries, head e309a077…
+# LEDGER OK — run.ledger.jsonl matches the attestation (sha256, head and entry count)
+```
+
+The signed statement commits to the ledger's SHA-256, entry count and chain
+head, plus the replay-confirmed findings. Verification re-checks the Ed25519
+signature **and** that the evidence file on disk still matches what was signed —
+so a tampered ledger or a swapped finding fails, and `-pubkey` pins the exact
+signer you trust. Ed25519 + SHA-256 + PEM, all Go stdlib: nothing extra to trust
+in the supply chain.
 
 ## Run history and diffing
 

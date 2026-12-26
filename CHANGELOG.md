@@ -1,0 +1,131 @@
+# Changelog
+
+All notable changes to provenstrike are documented here.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.2.0] - 2026-12-26
+
+Four features that push provenstrike past typical autonomous / LLM scanners,
+all preserving zero external dependencies and the replay-verified contract.
+
+### Added
+- Authenticated scanning. When the policy carries an `auth` block, the engine
+  now logs in before crawling and carries the session cookie on every probe
+  (crawl and all detectors), so the authenticated surface is actually scanned.
+  It keeps the session alive across rounds and re-authenticates if it drops. The
+  stateful session checks (fixation, logout) are exempt from the global session,
+  so their unauthenticated controls stay sound. Login failure is non-fatal.
+- Verified detector templates. `provenstrike scan -templates <dir>` loads
+  declarative JSON detectors (parameter injection) with no Go and no recompile.
+  Unlike a one-shot template, each is turned into the standard replay recipe:
+  the `inject` payload must reproduce the `match` and the benign `control` must
+  not, so a template finding is confirmed-or-dropped. `{{marker}}`/`{{base}}`
+  placeholders; example templates in `templates/`.
+- GraphQL support: endpoint discovery (at the target or the usual paths probed
+  once from the site root) plus two GraphQL-specific detectors — introspection
+  enabled and field-suggestion schema disclosure — each replay-verified with a
+  benign control. No batching/aliasing amplification probes (those are DoS).
+- Signed, offline-verifiable attestations. `provenstrike keygen` creates an
+  Ed25519 keypair; `provenstrike attest sign` commits to a ledger's SHA-256,
+  entry count, chain head and replay-confirmed findings and signs it;
+  `provenstrike attest verify` checks the signature, optionally pins the signer
+  (`-pubkey`), and re-checks that the ledger on disk still matches what was
+  signed. The ledger proves integrity; the attestation adds authenticity, in a
+  portable file a third party can verify with no network and no trust in
+  provenstrike. Ed25519 + SHA-256 + PEM, all Go stdlib — no new dependency.
+
+## [0.1.8] - 2026-12-26
+
+### Changed
+- CI: bumped `actions/checkout` to v7.0.1 and `actions/setup-go` to v7.1.0 (both
+  now run on Node 24, clearing the Node 20 deprecation warning). Actions remain
+  SHA-pinned with version comments.
+
+### Added
+- This changelog (`CHANGELOG.md`), covering every release back to v0.1.0.
+
+## [0.1.7] - 2026-12-26
+
+### Added
+- `BENCHMARKS.md`: a full run against OWASP Juice Shop — 1 confirmed critical
+  SQL injection (CWE-89) on `/rest/products/search`, 88 unreproducible
+  candidates dropped (zero false positives), 621 requests, and a 712-entry
+  hash-chained ledger that `verify` re-checks end to end.
+
+### Fixed
+- Error-based SQLi detection missed the Node/SQLite error form that Juice Shop
+  emits (`SQLITE_ERROR: ... syntax error`). Added the `sqlite_error`,
+  `sequelizedatabaseerror`, `sqlstate`, and `unterminated quoted string`
+  signatures; the replay negative control guards them against firing on
+  incidental matches.
+
+## [0.1.6] - 2026-12-19
+
+### Added
+- Optional headless-Chrome endpoint discovery over CDP, for endpoints that only
+  appear after JavaScript runs (`-headless`, `-chrome <path>`). Built on a
+  from-scratch, stdlib-only WebSocket (RFC 6455) and CDP client — no external
+  dependency. Scope-locked via Chrome `--host-resolver-rules`; discovered
+  endpoints are re-crawled through the scoped client.
+- `ARCHITECTURE.md`: a deep-dive on the three guarantees (scope at the socket,
+  replay-verified findings, tamper-evident ledger), the scan loop, the verifier
+  contract, and how to add a detector.
+
+### Changed
+- The real-browser headless test is gated behind `PROVENSTRIKE_HEADLESS_E2E=1`
+  so CI (which ships a Chrome it cannot launch sandboxed) stays green.
+
+## [0.1.5] - 2026-12-19
+
+### Added
+- SPA-aware static JavaScript endpoint discovery: inline and external JS is
+  scanned for URLs/paths and folded into the crawl.
+- A validated Mermaid architecture diagram in the README (replacing the ASCII
+  sketch).
+
+## [0.1.4] - 2026-12-19
+
+### Added
+- Run persistence and scan diffing — compare a scan against a prior run to see
+  what changed. Pure stdlib, no database.
+
+## [0.1.3] - 2026-12-19
+
+### Added
+- Auth/session detectors: session fixation, missing logout invalidation, and
+  session identifiers carried in the URL.
+
+## [0.1.2] - 2026-12-19
+
+### Added
+- SSRF detector with an out-of-band collaborator for blind confirmation.
+
+## [0.1.1] - 2026-12-17
+
+### Added
+- Path-traversal / LFI, server-side template injection (SSTI), and
+  CRLF-injection detectors.
+
+## [0.1.0] - 2026-12-17
+
+### Added
+- Initial release: the crawl → plan → probe → replay-verify → write-back loop,
+  scope enforced at dial time, the hash-chained evidence ledger with
+  `provenstrike verify`, and the first detector set. Single Go binary, zero
+  external dependencies, no `go.sum`.
+
+[Unreleased]: https://github.com/ErenYeager1836/provenstrike/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/ErenYeager1836/provenstrike/compare/v0.1.8...v0.2.0
+[0.1.8]: https://github.com/ErenYeager1836/provenstrike/compare/v0.1.7...v0.1.8
+[0.1.7]: https://github.com/ErenYeager1836/provenstrike/compare/v0.1.6...v0.1.7
+[0.1.6]: https://github.com/ErenYeager1836/provenstrike/compare/v0.1.5...v0.1.6
+[0.1.5]: https://github.com/ErenYeager1836/provenstrike/compare/v0.1.4...v0.1.5
+[0.1.4]: https://github.com/ErenYeager1836/provenstrike/compare/v0.1.3...v0.1.4
+[0.1.3]: https://github.com/ErenYeager1836/provenstrike/compare/v0.1.2...v0.1.3
+[0.1.2]: https://github.com/ErenYeager1836/provenstrike/compare/v0.1.1...v0.1.2
+[0.1.1]: https://github.com/ErenYeager1836/provenstrike/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/ErenYeager1836/provenstrike/releases/tag/v0.1.0
