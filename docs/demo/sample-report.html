@@ -1,0 +1,842 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>provenstrike report — DEMO-ACME</title>
+<style>
+:root{--bg:#0b0e14;--panel:#141922;--line:#232b39;--fg:#e6e9ef;--muted:#8a94a7;--crit:#ff4d6d;--high:#ff8a3d;--med:#ffd23d;--low:#6fd3ff;--info:#8a94a7;--acc:#7c5cff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.55 ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+.wrap{max-width:980px;margin:0 auto;padding:40px 24px 80px}
+h1{font-size:28px;margin:0 0 4px}.sub{color:var(--muted);margin:0 0 24px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:20px 22px;margin:16px 0}
+.pill{display:inline-block;padding:2px 10px;border-radius:999px;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+.crit{background:rgba(255,77,109,.16);color:var(--crit)}.high{background:rgba(255,138,61,.16);color:var(--high)}
+.med{background:rgba(255,210,61,.16);color:var(--med)}.low{background:rgba(111,211,255,.16);color:var(--low)}.info{background:rgba(138,148,167,.16);color:var(--info)}
+.counts{display:flex;gap:10px;flex-wrap:wrap;margin:8px 0}
+.count{flex:1;min-width:90px;text-align:center;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:12px}
+.count b{display:block;font-size:24px}.count span{color:var(--muted);font-size:12px;text-transform:uppercase}
+code{background:#0b0e14;border:1px solid var(--line);border-radius:6px;padding:1px 6px;font-size:12px;word-break:break-all}
+.finding{border-left:3px solid var(--line);padding-left:16px;margin:22px 0}
+.finding.crit{border-color:var(--crit)}.finding.high{border-color:var(--high)}.finding.med{border-color:var(--med)}.finding.low{border-color:var(--low)}
+.finding h3{margin:0 0 6px;font-size:18px}.meta{color:var(--muted);font-size:13px;margin-bottom:8px}
+.ledger{font-family:ui-monospace,monospace;font-size:12px;color:var(--acc)}
+.verified{color:#51d88a;font-weight:600}
+.chain{border:1px solid var(--crit);border-left-width:3px;border-radius:10px;padding:16px 18px;margin:16px 0;background:linear-gradient(180deg,rgba(255,77,109,.06),transparent)}
+.chain h3{margin:0 0 4px;font-size:17px}
+.hops{list-style:none;margin:12px 0 0;padding:0;counter-reset:hop}
+.hops li{position:relative;padding:8px 0 8px 34px;border-left:2px solid var(--line);margin-left:10px}
+.hops li::before{counter-increment:hop;content:counter(hop);position:absolute;left:-13px;top:8px;width:24px;height:24px;border-radius:50%;background:var(--crit);color:#fff;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center}
+.hops .role{display:inline-block;font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:0 7px;margin-left:6px}
+.impact{margin:12px 0 0;padding:10px 12px;background:rgba(255,77,109,.1);border-radius:8px}
+.exec{border:1px solid var(--acc);border-left-width:4px;border-radius:12px;padding:16px 20px;margin:16px 0;background:linear-gradient(180deg,rgba(124,92,255,.1),transparent)}
+.exec.exec-chain{border-color:var(--crit);background:linear-gradient(180deg,rgba(255,77,109,.1),transparent)}
+.exec-label{display:block;font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin-bottom:6px}
+.exec p{margin:0;font-size:16px;font-weight:600}
+a{color:var(--low)}
+footer{color:var(--muted);font-size:12px;margin-top:40px;border-top:1px solid var(--line);padding-top:16px}
+</style></head><body><div class="wrap">
+<h1>provenstrike report</h1>
+<p class="sub">Engagement <b>DEMO-ACME</b> · authorised by provenstrike maintainers (local demo fixture) · 2026-12-28T07:52:34Z</p>
+<div class="card">
+<p style="margin:0 0 10px">Authorised scan of the bundled, deliberately vulnerable demo application running on loopback. For showcase use only.</p>
+<p style="margin:0" class="sub">Targets: <code>http://127.0.0.1:9095/</code> </p>
+<p style="margin:10px 0 0">Evidence ledger head: <span class="ledger">b879474acf90d0deb2dd5842e2d9e8d28a792971d54f7985e569310690c84c46</span></p>
+<p style="margin:4px 0 0" class="sub">Run <code>provenstrike verify</code> against the ledger; a matching head proves no entry was altered.</p>
+</div>
+<div class="exec exec-chain">
+<span class="exec-label">Executive summary</span>
+<p>Account takeover via session hijack (critical) on 127.0.0.1 — An attacker can fully impersonate a logged-in victim — account takeover — without ever knowing their password.</p>
+</div>
+<div class="counts">
+<div class="count crit"><b>3</b><span>critical</span></div>
+<div class="count high"><b>18</b><span>high</span></div>
+<div class="count med"><b>1</b><span>medium</span></div>
+<div class="count low"><b>21</b><span>low</span></div>
+<div class="count info"><b>7</b><span>info</span></div>
+</div>
+<p class="sub">241 requests sent · 0 refused by scope</p>
+
+<h2>Attack chains</h2>
+<p class="sub">Confirmed findings that compose into a larger attack. Every hop is a finding reproduced on its own; the chain states the impact they reach together.</p>
+
+<div class="chain">
+<h3><span class="pill crit">critical</span> Account takeover via session hijack</h3>
+<p style="margin:2px 0" class="sub">host <code>127.0.0.1</code></p>
+<p>Reflected XSS via q and Cookie missing HttpOnly/SameSite flag were each confirmed on this host. Composed: The cross-site script reads the HttpOnly-less session cookie and exfiltrates it; with the victim&#39;s session the attacker acts as that user.</p>
+<ol class="hops">
+<li><b>Reflected XSS via q</b> <span class="role">entry</span><br><span class="sub">Runs attacker-controlled script in a victim&#39;s browser within this origin.</span></li><li><b>Cookie missing HttpOnly/SameSite flag</b> <span class="role">escalation</span><br><span class="sub">Leaves the session cookie readable from script (no HttpOnly), so it can be stolen.</span></li>
+</ol>
+<p class="impact"><b>Impact:</b> An attacker can fully impersonate a logged-in victim — account takeover — without ever knowing their password.</p>
+<p class="sub"><b>Evidence:</b> <code>2cabbb41ab67…</code> <code>4c0471f6f63b…</code> <code>64b0a31bc9ce…</code> <code>8dfa11ae92ce…</code> <code>9475906988bb…</code> <code>ca5d269fb21e…</code> </p>
+</div>
+
+<div class="chain">
+<h3><span class="pill crit">critical</span> Credential-store compromise via SQL injection</h3>
+<p style="margin:2px 0" class="sub">host <code>127.0.0.1</code></p>
+<p>Error-based SQL injection via id and Cookie missing HttpOnly/SameSite flag were each confirmed on this host. Composed: The injection is used to read arbitrary rows from the database; because the database backs an authenticated application, it holds the credential and session store, which the attacker reads.</p>
+<ol class="hops">
+<li><b>Error-based SQL injection via id</b> <span class="role">entry</span><br><span class="sub">Runs attacker-controlled SQL against the application&#39;s database.</span></li><li><b>Cookie missing HttpOnly/SameSite flag</b> <span class="role">amplifier</span><br><span class="sub">Confirms this host runs an authenticated, multi-user session.</span></li>
+</ol>
+<p class="impact"><b>Impact:</b> An attacker can read the credential and session store behind the login and authenticate as any user, bypassing authentication entirely.</p>
+<p class="sub"><b>Evidence:</b> <code>4c0471f6f63b…</code> <code>64b0a31bc9ce…</code> <code>812bf7978c85…</code> <code>ca5d269fb21e…</code> <code>dd29393d6e55…</code> <code>dd79e7eeaa8f…</code> </p>
+</div>
+
+<div class="chain">
+<h3><span class="pill crit">critical</span> Server compromise via template injection to code execution</h3>
+<p style="margin:2px 0" class="sub">host <code>127.0.0.1</code></p>
+<p>Server-side template injection via name and Cookie missing HttpOnly/SameSite flag were each confirmed on this host. Composed: The evaluated template expression is escalated to arbitrary code execution on the server; code execution on the host behind an authenticated application yields full control of the server and the data it holds.</p>
+<ol class="hops">
+<li><b>Server-side template injection via name</b> <span class="role">entry</span><br><span class="sub">Evaluates attacker-supplied server-side template expressions, the foothold for server-side code execution.</span></li><li><b>Cookie missing HttpOnly/SameSite flag</b> <span class="role">amplifier</span><br><span class="sub">Confirms this host runs an authenticated, multi-user session.</span></li>
+</ol>
+<p class="impact"><b>Impact:</b> Server-side template injection is escalated to arbitrary code execution, giving an attacker full control of the application server and all the data it holds.</p>
+<p class="sub"><b>Evidence:</b> <code>3cdd940d1f1b…</code> <code>4c0471f6f63b…</code> <code>64b0a31bc9ce…</code> <code>a194ee7072f7…</code> <code>ca5d269fb21e…</code> <code>e03f96dd9c97…</code> </p>
+</div>
+
+<div class="chain">
+<h3><span class="pill crit">high</span> Credential leak from an exposed secret on an authenticated app</h3>
+<p style="margin:2px 0" class="sub">host <code>127.0.0.1</code></p>
+<p>Secret material exposed in response and Cookie missing HttpOnly/SameSite flag were each confirmed on this host. Composed: The disclosed secrets belong to an authenticated application and are likely to include live credentials.</p>
+<ol class="hops">
+<li><b>Secret material exposed in response</b> <span class="role">entry</span><br><span class="sub">Discloses secret material (configuration, source, keys, or dotfiles).</span></li><li><b>Cookie missing HttpOnly/SameSite flag</b> <span class="role">amplifier</span><br><span class="sub">Confirms this host runs an authenticated, multi-user session.</span></li>
+</ol>
+<p class="impact"><b>Impact:</b> Secrets disclosed from this authenticated application are likely to include database or session credentials, enabling direct compromise.</p>
+<p class="sub"><b>Evidence:</b> <code>4c0471f6f63b…</code> <code>64b0a31bc9ce…</code> <code>907789ca9f8d…</code> <code>ca5d269fb21e…</code> <code>d16a52a53e11…</code> <code>e0e48a931476…</code> </p>
+</div>
+
+<div class="chain">
+<h3><span class="pill crit">high</span> Credential phishing from a trusted open redirect</h3>
+<p style="margin:2px 0" class="sub">host <code>127.0.0.1</code></p>
+<p>Open redirect via next and Cookie missing HttpOnly/SameSite flag were each confirmed on this host. Composed: The application&#39;s own trusted domain is used to redirect its users to attacker infrastructure.</p>
+<ol class="hops">
+<li><b>Open redirect via next</b> <span class="role">entry</span><br><span class="sub">Redirects users from a trusted URL to an attacker-chosen destination.</span></li><li><b>Cookie missing HttpOnly/SameSite flag</b> <span class="role">amplifier</span><br><span class="sub">Confirms this host runs an authenticated, multi-user session.</span></li>
+</ol>
+<p class="impact"><b>Impact:</b> The application&#39;s own domain redirects victims to attacker infrastructure, lending its credibility to credential or OAuth-token phishing against its users.</p>
+<p class="sub"><b>Evidence:</b> <code>173f1c47ecea…</code> <code>4c0471f6f63b…</code> <code>64b0a31bc9ce…</code> <code>ca5d269fb21e…</code> <code>e24806b4997f…</code> <code>e8723913b567…</code> </p>
+</div>
+
+<div class="chain">
+<h3><span class="pill crit">high</span> Cross-origin theft of authenticated data via CORS</h3>
+<p style="margin:2px 0" class="sub">host <code>127.0.0.1</code></p>
+<p>Permissive CORS policy and Cookie missing HttpOnly/SameSite flag were each confirmed on this host. Composed: A malicious origin uses the credentialed CORS policy to read a logged-in victim&#39;s authenticated responses from this application.</p>
+<ol class="hops">
+<li><b>Permissive CORS policy</b> <span class="role">entry</span><br><span class="sub">Lets a malicious website read this origin&#39;s authenticated responses — the CORS policy reflects an arbitrary origin and allows credentials.</span></li><li><b>Cookie missing HttpOnly/SameSite flag</b> <span class="role">amplifier</span><br><span class="sub">Confirms this host runs an authenticated, multi-user session.</span></li>
+</ol>
+<p class="impact"><b>Impact:</b> A malicious website can read this application&#39;s authenticated responses in a logged-in victim&#39;s browser, exfiltrating their private data across origins.</p>
+<p class="sub"><b>Evidence:</b> <code>4686fe6ea45d…</code> <code>4c0471f6f63b…</code> <code>5382ab82488f…</code> <code>64b0a31bc9ce…</code> <code>ca5d269fb21e…</code> <code>f26b6adbe7f7…</code> </p>
+</div>
+
+<div class="chain">
+<h3><span class="pill crit">high</span> Internal-network access via SSRF with an allowlist bypass</h3>
+<p style="margin:2px 0" class="sub">host <code>127.0.0.1</code></p>
+<p>Server-side request forgery via url and Open redirect via next were each confirmed on this host. Composed: The open redirect is chained to defeat the SSRF destination allowlist; the filter-bypassed SSRF reaches internal-only network services.</p>
+<ol class="hops">
+<li><b>Server-side request forgery via url</b> <span class="role">entry</span><br><span class="sub">Makes the server issue attacker-controlled outbound requests.</span></li><li><b>Open redirect via next</b> <span class="role">escalation</span><br><span class="sub">Redirects users from a trusted URL to an attacker-chosen destination.</span></li>
+</ol>
+<p class="impact"><b>Impact:</b> The open redirect defeats the SSRF destination filter, so the server can be driven to reach internal-only services and cloud metadata endpoints.</p>
+<p class="sub"><b>Evidence:</b> <code>173f1c47ecea…</code> <code>861fa84d3fc9…</code> <code>93bd5a45d9bb…</code> <code>a9e82edbcf76…</code> <code>e24806b4997f…</code> <code>e8723913b567…</code> </p>
+</div>
+
+
+<h2>Findings</h2>
+
+
+<div class="finding crit">
+<h3>Exposed .env file</h3>
+<div class="meta">
+<span class="pill crit">critical</span>
+<span class="verified">✓ confirmed by replay</span>
+ · CWE-538 · OWASP A05:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/.env</code></p>
+<p>A .env file is web-accessible and commonly contains secrets and credentials.</p>
+<p class="sub"><b>Verification:</b> static-content-match — reproduced with a fresh random marker; benign control did not trigger</p>
+<p><b>Remediation:</b> Block access to dotfiles, backups and VCS metadata at the web server; remove the file from the web root.</p>
+<p class="sub"><b>Evidence:</b> <code>705b49336149…</code> <code>a1c0fe3201e5…</code> <code>f2ceaa01dc07…</code> <code>d26714898960…</code> <code>176484652f70…</code> <code>daf0bfe2c0eb…</code> <code>52d8ec9c7751…</code> <code>16ea843ac6d9…</code> <code>73e33beb0a63…</code> <code>b1aeef3e766c…</code> <code>c4994b1f6e8f…</code> <code>355d6a03e431…</code> <code>102f60d3e338…</code> <code>c024af6d6635…</code> <code>9fb37fc8dc95…</code> <code>749068e72f0c…</code> <code>795adee4f74b…</code> <code>1f24e08c53af…</code> <code>f670cbc41e5c…</code> <code>128d20259ad4…</code> <code>ece27bd8889c…</code> </p>
+</div>
+
+<div class="finding crit">
+<h3>Error-based SQL injection via id</h3>
+<div class="meta">
+<span class="pill crit">critical</span>
+<span class="verified">✓ confirmed by replay</span>
+ · CWE-89 · OWASP A03:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/item</code> · parameter <code>id</code></p>
+<p>Appending a single quote to the &#34;id&#34; parameter produced a database error, indicating the value is concatenated into a SQL statement.</p>
+<p class="sub"><b>Verification:</b> sqli-error-break-fix — reproduced with a fresh random marker; benign control did not trigger</p>
+<p><b>Remediation:</b> Use parameterised queries / prepared statements; never build SQL by string concatenation.</p>
+<p class="sub"><b>Evidence:</b> <code>dd79e7eeaa8f…</code> <code>dd29393d6e55…</code> <code>812bf7978c85…</code> </p>
+</div>
+
+<div class="finding crit">
+<h3>Server-side template injection via name</h3>
+<div class="meta">
+<span class="pill crit">critical</span>
+<span class="verified">✓ confirmed by replay</span>
+ · CWE-1336 · OWASP A03:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/greet</code> · parameter <code>name</code></p>
+<p>Input in the &#34;name&#34; parameter is evaluated as a server-side template expression (arithmetic was computed), which commonly leads to remote code execution.</p>
+<p class="sub"><b>Verification:</b> ssti-arithmetic-eval — reproduced with a fresh random marker; benign control did not trigger</p>
+<p><b>Remediation:</b> Never render user input as a template. Use logic-less templates or strict sandboxing, and pass user data only as bound values.</p>
+<p class="sub"><b>Evidence:</b> <code>a194ee7072f7…</code> <code>e03f96dd9c97…</code> <code>3cdd940d1f1b…</code> </p>
+</div>
+
+<div class="finding high">
+<h3>Permissive CORS policy</h3>
+<div class="meta">
+<span class="pill high">high</span>
+<span class="verified">✓ confirmed by replay</span>
+ · CWE-942 · OWASP A05:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/</code></p>
+<p>The server reflects an attacker-controlled Origin AND allows credentials, so a malicious site can read authenticated responses.</p>
+<p class="sub"><b>Verification:</b> cors-origin-reflection — reproduced with a fresh random marker; benign control did not trigger</p>
+<p><b>Remediation:</b> Echo only an allowlist of trusted origins; never combine a reflected origin with Access-Control-Allow-Credentials: true.</p>
+<p class="sub"><b>Evidence:</b> <code>2b5e2aa64033…</code> <code>d4e2d2e9dc5b…</code> <code>abe80223de57…</code> </p>
+</div>
+
+<div class="finding high">
+<h3>Permissive CORS policy</h3>
+<div class="meta">
+<span class="pill high">high</span>
+<span class="verified">✓ confirmed by replay</span>
+ · CWE-942 · OWASP A05:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/app.js</code></p>
+<p>The server reflects an attacker-controlled Origin AND allows credentials, so a malicious site can read authenticated responses.</p>
+<p class="sub"><b>Verification:</b> cors-origin-reflection — reproduced with a fresh random marker; benign control did not trigger</p>
+<p><b>Remediation:</b> Echo only an allowlist of trusted origins; never combine a reflected origin with Access-Control-Allow-Credentials: true.</p>
+<p class="sub"><b>Evidence:</b> <code>8b0889dd1c07…</code> <code>80c3104f7254…</code> <code>28ca1814a142…</code> </p>
+</div>
+
+<div class="finding high">
+<h3>Permissive CORS policy</h3>
+<div class="meta">
+<span class="pill high">high</span>
+<span class="verified">✓ confirmed by replay</span>
+ · CWE-942 · OWASP A05:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/fetch</code></p>
+<p>The server reflects an attacker-controlled Origin AND allows credentials, so a malicious site can read authenticated responses.</p>
+<p class="sub"><b>Verification:</b> cors-origin-reflection — reproduced with a fresh random marker; benign control did not trigger</p>
+<p><b>Remediation:</b> Echo only an allowlist of trusted origins; never combine a reflected origin with Access-Control-Allow-Credentials: true.</p>
+<p class="sub"><b>Evidence:</b> <code>9608ee79957d…</code> <code>2dc0dc72094b…</code> <code>b916ac095ab6…</code> </p>
+</div>
+
+<div class="finding high">
+<h3>Permissive CORS policy</h3>
+<div class="meta">
+<span class="pill high">high</span>
+<span class="verified">✓ confirmed by replay</span>
+ · CWE-942 · OWASP A05:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/go</code></p>
+<p>The server reflects an attacker-controlled Origin AND allows credentials, so a malicious site can read authenticated responses.</p>
+<p class="sub"><b>Verification:</b> cors-origin-reflection — reproduced with a fresh random marker; benign control did not trigger</p>
+<p><b>Remediation:</b> Echo only an allowlist of trusted origins; never combine a reflected origin with Access-Control-Allow-Credentials: true.</p>
+<p class="sub"><b>Evidence:</b> <code>4686fe6ea45d…</code> <code>f26b6adbe7f7…</code> <code>5382ab82488f…</code> </p>
+</div>
+
+<div class="finding high">
+<h3>Permissive CORS policy</h3>
+<div class="meta">
+<span class="pill high">high</span>
+<span class="verified">✓ confirmed by replay</span>
+ · CWE-942 · OWASP A05:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/greet</code></p>
+<p>The server reflects an attacker-controlled Origin AND allows credentials, so a malicious site can read authenticated responses.</p>
+<p class="sub"><b>Verification:</b> cors-origin-reflection — reproduced with a fresh random marker; benign control did not trigger</p>
+<p><b>Remediation:</b> Echo only an allowlist of trusted origins; never combine a reflected origin with Access-Control-Allow-Credentials: true.</p>
+<p class="sub"><b>Evidence:</b> <code>37bcbf6b2d0a…</code> <code>64af840d88c0…</code> <code>e9ca0161fc1e…</code> </p>
+</div>
+
+<div class="finding high">
+<h3>Permissive CORS policy</h3>
+<div class="meta">
+<span class="pill high">high</span>
+<span class="verified">✓ confirmed by replay</span>
+ · CWE-942 · OWASP A05:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/item</code></p>
+<p>The server reflects an attacker-controlled Origin AND allows credentials, so a malicious site can read authenticated responses.</p>
+<p class="sub"><b>Verification:</b> cors-origin-reflection — reproduced with a fresh random marker; benign control did not trigger</p>
+<p><b>Remediation:</b> Echo only an allowlist of trusted origins; never combine a reflected origin with Access-Control-Allow-Credentials: true.</p>
+<p class="sub"><b>Evidence:</b> <code>ea232beb0e9c…</code> <code>9dbde69d7eab…</code> <code>b3d5b1d11a0a…</code> </p>
+</div>
+
+<div class="finding high">
+<h3>Permissive CORS policy</h3>
+<div class="meta">
+<span class="pill high">high</span>
+<span class="verified">✓ confirmed by replay</span>
+ · CWE-942 · OWASP A05:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/search</code></p>
+<p>The server reflects an attacker-controlled Origin AND allows credentials, so a malicious site can read authenticated responses.</p>
+<p class="sub"><b>Verification:</b> cors-origin-reflection — reproduced with a fresh random marker; benign control did not trigger</p>
+<p><b>Remediation:</b> Echo only an allowlist of trusted origins; never combine a reflected origin with Access-Control-Allow-Credentials: true.</p>
+<p class="sub"><b>Evidence:</b> <code>1c3d3b6d4e47…</code> <code>ab52162d8ac0…</code> <code>84eb61354e27…</code> </p>
+</div>
+
+<div class="finding high">
+<h3>Unsigned (alg:none) JWT issued</h3>
+<div class="meta">
+<span class="pill high">high</span>
+<span class="verified">✓ confirmed by replay</span>
+ · CWE-347 · OWASP A02:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/</code></p>
+<p>The application issues a JSON Web Token whose header algorithm is &#34;none&#34;: the token is unsigned, so any client can forge a token with arbitrary claims and be accepted as any user.</p>
+<p class="sub"><b>Verification:</b> jwt-alg-none — reproduced with a fresh random marker; benign control did not trigger</p>
+<p><b>Remediation:</b> Reject tokens with alg:none; pin the expected algorithm server-side and verify the signature with a secret or public key.</p>
+<p class="sub"><b>Evidence:</b> <code>7b698af46d1e…</code> <code>d477fed4c6d7…</code> <code>6a4b7bf2e5a5…</code> </p>
+</div>
+
+<div class="finding high">
+<h3>Unsigned (alg:none) JWT issued</h3>
+<div class="meta">
+<span class="pill high">high</span>
+<span class="verified">✓ confirmed by replay</span>
+ · CWE-347 · OWASP A02:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/app.js</code></p>
+<p>The application issues a JSON Web Token whose header algorithm is &#34;none&#34;: the token is unsigned, so any client can forge a token with arbitrary claims and be accepted as any user.</p>
+<p class="sub"><b>Verification:</b> jwt-alg-none — reproduced with a fresh random marker; benign control did not trigger</p>
+<p><b>Remediation:</b> Reject tokens with alg:none; pin the expected algorithm server-side and verify the signature with a secret or public key.</p>
+<p class="sub"><b>Evidence:</b> <code>58eefe6ff705…</code> <code>8c42a0b0292b…</code> <code>adf07fe6a4f6…</code> </p>
+</div>
+
+<div class="finding high">
+<h3>Unsigned (alg:none) JWT issued</h3>
+<div class="meta">
+<span class="pill high">high</span>
+<span class="verified">✓ confirmed by replay</span>
+ · CWE-347 · OWASP A02:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/fetch</code></p>
+<p>The application issues a JSON Web Token whose header algorithm is &#34;none&#34;: the token is unsigned, so any client can forge a token with arbitrary claims and be accepted as any user.</p>
+<p class="sub"><b>Verification:</b> jwt-alg-none — reproduced with a fresh random marker; benign control did not trigger</p>
+<p><b>Remediation:</b> Reject tokens with alg:none; pin the expected algorithm server-side and verify the signature with a secret or public key.</p>
+<p class="sub"><b>Evidence:</b> <code>772dcfd61af9…</code> <code>6932aec09a58…</code> <code>046c1c6a27f6…</code> </p>
+</div>
+
+<div class="finding high">
+<h3>Unsigned (alg:none) JWT issued</h3>
+<div class="meta">
+<span class="pill high">high</span>
+<span class="verified">✓ confirmed by replay</span>
+ · CWE-347 · OWASP A02:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/go</code></p>
+<p>The application issues a JSON Web Token whose header algorithm is &#34;none&#34;: the token is unsigned, so any client can forge a token with arbitrary claims and be accepted as any user.</p>
+<p class="sub"><b>Verification:</b> jwt-alg-none — reproduced with a fresh random marker; benign control did not trigger</p>
+<p><b>Remediation:</b> Reject tokens with alg:none; pin the expected algorithm server-side and verify the signature with a secret or public key.</p>
+<p class="sub"><b>Evidence:</b> <code>f6143e43e552…</code> <code>49304409584e…</code> <code>cf03394c5f9b…</code> </p>
+</div>
+
+<div class="finding high">
+<h3>Unsigned (alg:none) JWT issued</h3>
+<div class="meta">
+<span class="pill high">high</span>
+<span class="verified">✓ confirmed by replay</span>
+ · CWE-347 · OWASP A02:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/greet</code></p>
+<p>The application issues a JSON Web Token whose header algorithm is &#34;none&#34;: the token is unsigned, so any client can forge a token with arbitrary claims and be accepted as any user.</p>
+<p class="sub"><b>Verification:</b> jwt-alg-none — reproduced with a fresh random marker; benign control did not trigger</p>
+<p><b>Remediation:</b> Reject tokens with alg:none; pin the expected algorithm server-side and verify the signature with a secret or public key.</p>
+<p class="sub"><b>Evidence:</b> <code>392d3668aa4b…</code> <code>ab89cf1ccd90…</code> <code>b4a3b818b812…</code> </p>
+</div>
+
+<div class="finding high">
+<h3>Unsigned (alg:none) JWT issued</h3>
+<div class="meta">
+<span class="pill high">high</span>
+<span class="verified">✓ confirmed by replay</span>
+ · CWE-347 · OWASP A02:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/item</code></p>
+<p>The application issues a JSON Web Token whose header algorithm is &#34;none&#34;: the token is unsigned, so any client can forge a token with arbitrary claims and be accepted as any user.</p>
+<p class="sub"><b>Verification:</b> jwt-alg-none — reproduced with a fresh random marker; benign control did not trigger</p>
+<p><b>Remediation:</b> Reject tokens with alg:none; pin the expected algorithm server-side and verify the signature with a secret or public key.</p>
+<p class="sub"><b>Evidence:</b> <code>00ae9b538031…</code> <code>b0ee96cfe893…</code> <code>7edaa933d281…</code> </p>
+</div>
+
+<div class="finding high">
+<h3>Unsigned (alg:none) JWT issued</h3>
+<div class="meta">
+<span class="pill high">high</span>
+<span class="verified">✓ confirmed by replay</span>
+ · CWE-347 · OWASP A02:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/search</code></p>
+<p>The application issues a JSON Web Token whose header algorithm is &#34;none&#34;: the token is unsigned, so any client can forge a token with arbitrary claims and be accepted as any user.</p>
+<p class="sub"><b>Verification:</b> jwt-alg-none — reproduced with a fresh random marker; benign control did not trigger</p>
+<p><b>Remediation:</b> Reject tokens with alg:none; pin the expected algorithm server-side and verify the signature with a secret or public key.</p>
+<p class="sub"><b>Evidence:</b> <code>7b6907858c48…</code> <code>6b46e1ce79b1…</code> <code>5468e3560b52…</code> </p>
+</div>
+
+<div class="finding high">
+<h3>Reflected XSS via name</h3>
+<div class="meta">
+<span class="pill high">high</span>
+<span class="verified">✓ confirmed by replay</span>
+ · CWE-79 · OWASP A03:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/greet</code> · parameter <code>name</code></p>
+<p>Input in the &#34;name&#34; parameter is reflected into the HTML response without encoding the &lt; &gt; &#39; &#34; characters, allowing script injection.</p>
+<p class="sub"><b>Verification:</b> reflected-marker-unencoded — reproduced with a fresh random marker; benign control did not trigger</p>
+<p><b>Remediation:</b> Context-encode all user input on output (HTML entity encoding for body context) and apply a strict Content-Security-Policy.</p>
+<p class="sub"><b>Evidence:</b> <code>04735f41c68c…</code> <code>4d039f11bdac…</code> <code>2b590f2c5f20…</code> </p>
+</div>
+
+<div class="finding high">
+<h3>Reflected XSS via q</h3>
+<div class="meta">
+<span class="pill high">high</span>
+<span class="verified">✓ confirmed by replay</span>
+ · CWE-79 · OWASP A03:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/search</code> · parameter <code>q</code></p>
+<p>Input in the &#34;q&#34; parameter is reflected into the HTML response without encoding the &lt; &gt; &#39; &#34; characters, allowing script injection.</p>
+<p class="sub"><b>Verification:</b> reflected-marker-unencoded — reproduced with a fresh random marker; benign control did not trigger</p>
+<p><b>Remediation:</b> Context-encode all user input on output (HTML entity encoding for body context) and apply a strict Content-Security-Policy.</p>
+<p class="sub"><b>Evidence:</b> <code>8dfa11ae92ce…</code> <code>2cabbb41ab67…</code> <code>9475906988bb…</code> </p>
+</div>
+
+<div class="finding high">
+<h3>Secret material exposed in response</h3>
+<div class="meta">
+<span class="pill high">high</span>
+<span class="verified">✓ confirmed by replay</span>
+ · CWE-200 · OWASP A05:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/app.js</code></p>
+<p>The response body contains an AWS access key id — live secret material served to any client, usable for direct compromise of the systems it authenticates to.</p>
+<p class="sub"><b>Verification:</b> secret-pattern-match — reproduced with a fresh random marker; benign control did not trigger</p>
+<p><b>Remediation:</b> Remove the secret from the response and the codebase, then rotate it; keep secrets in a server-side secret store and never render them to clients.</p>
+<p class="sub"><b>Evidence:</b> <code>d16a52a53e11…</code> <code>e0e48a931476…</code> <code>907789ca9f8d…</code> </p>
+</div>
+
+<div class="finding high">
+<h3>Server-side request forgery via url</h3>
+<div class="meta">
+<span class="pill high">high</span>
+<span class="verified">✓ confirmed by replay</span>
+ · CWE-918 · OWASP A10:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/fetch</code> · parameter <code>url</code></p>
+<p>The &#34;url&#34; parameter is fetched server-side: supplying a URL made the server issue a request to an attacker-controlled host. This can reach internal services, cloud metadata, and other hosts the server can route to.</p>
+<p class="sub"><b>Verification:</b> ssrf-oob-callback — reproduced with a fresh random marker; benign control did not trigger</p>
+<p><b>Remediation:</b> Do not fetch arbitrary user-supplied URLs. Resolve and validate the host against an allowlist, reject private/link-local/metadata addresses after DNS resolution, disable redirects, and fetch through an egress proxy that enforces the allowlist.</p>
+<p class="sub"><b>Evidence:</b> <code>861fa84d3fc9…</code> <code>a9e82edbcf76…</code> <code>93bd5a45d9bb…</code> </p>
+</div>
+
+<div class="finding med">
+<h3>Open redirect via next</h3>
+<div class="meta">
+<span class="pill med">medium</span>
+<span class="verified">✓ confirmed by replay</span>
+ · CWE-601 · OWASP A01:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/go</code> · parameter <code>next</code></p>
+<p>The &#34;next&#34; parameter redirects to an arbitrary external host, usable for phishing and OAuth token theft.</p>
+<p class="sub"><b>Verification:</b> redirect-location-replay — reproduced with a fresh random marker; benign control did not trigger</p>
+<p><b>Remediation:</b> Validate redirect targets against an allowlist of internal paths; never redirect to a raw user-supplied URL.</p>
+<p class="sub"><b>Evidence:</b> <code>e24806b4997f…</code> <code>e8723913b567…</code> <code>173f1c47ecea…</code> </p>
+</div>
+
+<div class="finding low">
+<h3>Cookie missing HttpOnly/SameSite flag</h3>
+<div class="meta">
+<span class="pill low">low</span>
+<span class="verified">✓ confirmed by replay</span>
+ · CWE-614 · OWASP A05:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/</code> · parameter <code>session</code></p>
+<p>Cookie &#34;session&#34; was set without the HttpOnly, SameSite attribute(s).</p>
+<p class="sub"><b>Verification:</b> cookie-flags-replay — reproduced with a fresh random marker; benign control did not trigger</p>
+<p><b>Remediation:</b> Set Secure, HttpOnly and SameSite on session cookies.</p>
+<p class="sub"><b>Evidence:</b> <code>475ca288cf40…</code> <code>df943817b0f8…</code> <code>26b6accd52cf…</code> </p>
+</div>
+
+<div class="finding low">
+<h3>Cookie missing HttpOnly/SameSite flag</h3>
+<div class="meta">
+<span class="pill low">low</span>
+<span class="verified">✓ confirmed by replay</span>
+ · CWE-614 · OWASP A05:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/app.js</code> · parameter <code>session</code></p>
+<p>Cookie &#34;session&#34; was set without the HttpOnly, SameSite attribute(s).</p>
+<p class="sub"><b>Verification:</b> cookie-flags-replay — reproduced with a fresh random marker; benign control did not trigger</p>
+<p><b>Remediation:</b> Set Secure, HttpOnly and SameSite on session cookies.</p>
+<p class="sub"><b>Evidence:</b> <code>c0a429e6b65a…</code> <code>f23ead6bb71c…</code> <code>7c6d7b5d5ac8…</code> </p>
+</div>
+
+<div class="finding low">
+<h3>Cookie missing HttpOnly/SameSite flag</h3>
+<div class="meta">
+<span class="pill low">low</span>
+<span class="verified">✓ confirmed by replay</span>
+ · CWE-614 · OWASP A05:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/fetch</code> · parameter <code>session</code></p>
+<p>Cookie &#34;session&#34; was set without the HttpOnly, SameSite attribute(s).</p>
+<p class="sub"><b>Verification:</b> cookie-flags-replay — reproduced with a fresh random marker; benign control did not trigger</p>
+<p><b>Remediation:</b> Set Secure, HttpOnly and SameSite on session cookies.</p>
+<p class="sub"><b>Evidence:</b> <code>e252ad71356b…</code> <code>f2d1f12b7b2e…</code> <code>61f485f4be86…</code> </p>
+</div>
+
+<div class="finding low">
+<h3>Cookie missing HttpOnly/SameSite flag</h3>
+<div class="meta">
+<span class="pill low">low</span>
+<span class="verified">✓ confirmed by replay</span>
+ · CWE-614 · OWASP A05:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/go</code> · parameter <code>session</code></p>
+<p>Cookie &#34;session&#34; was set without the HttpOnly, SameSite attribute(s).</p>
+<p class="sub"><b>Verification:</b> cookie-flags-replay — reproduced with a fresh random marker; benign control did not trigger</p>
+<p><b>Remediation:</b> Set Secure, HttpOnly and SameSite on session cookies.</p>
+<p class="sub"><b>Evidence:</b> <code>4c0471f6f63b…</code> <code>ca5d269fb21e…</code> <code>64b0a31bc9ce…</code> </p>
+</div>
+
+<div class="finding low">
+<h3>Cookie missing HttpOnly/SameSite flag</h3>
+<div class="meta">
+<span class="pill low">low</span>
+<span class="verified">✓ confirmed by replay</span>
+ · CWE-614 · OWASP A05:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/greet</code> · parameter <code>session</code></p>
+<p>Cookie &#34;session&#34; was set without the HttpOnly, SameSite attribute(s).</p>
+<p class="sub"><b>Verification:</b> cookie-flags-replay — reproduced with a fresh random marker; benign control did not trigger</p>
+<p><b>Remediation:</b> Set Secure, HttpOnly and SameSite on session cookies.</p>
+<p class="sub"><b>Evidence:</b> <code>37e989c680c9…</code> <code>0a8f01e45d74…</code> <code>40c9a34e0fd8…</code> </p>
+</div>
+
+<div class="finding low">
+<h3>Cookie missing HttpOnly/SameSite flag</h3>
+<div class="meta">
+<span class="pill low">low</span>
+<span class="verified">✓ confirmed by replay</span>
+ · CWE-614 · OWASP A05:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/item</code> · parameter <code>session</code></p>
+<p>Cookie &#34;session&#34; was set without the HttpOnly, SameSite attribute(s).</p>
+<p class="sub"><b>Verification:</b> cookie-flags-replay — reproduced with a fresh random marker; benign control did not trigger</p>
+<p><b>Remediation:</b> Set Secure, HttpOnly and SameSite on session cookies.</p>
+<p class="sub"><b>Evidence:</b> <code>f10fc17689e9…</code> <code>6848a18b6940…</code> <code>78eb0ea1d54e…</code> </p>
+</div>
+
+<div class="finding low">
+<h3>Cookie missing HttpOnly/SameSite flag</h3>
+<div class="meta">
+<span class="pill low">low</span>
+<span class="verified">✓ confirmed by replay</span>
+ · CWE-614 · OWASP A05:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/search</code> · parameter <code>session</code></p>
+<p>Cookie &#34;session&#34; was set without the HttpOnly, SameSite attribute(s).</p>
+<p class="sub"><b>Verification:</b> cookie-flags-replay — reproduced with a fresh random marker; benign control did not trigger</p>
+<p><b>Remediation:</b> Set Secure, HttpOnly and SameSite on session cookies.</p>
+<p class="sub"><b>Evidence:</b> <code>7f2b6fc5e2b6…</code> <code>43b5262e5da5…</code> <code>7648195dc483…</code> </p>
+</div>
+
+<div class="finding low">
+<h3>Content-Security-Policy not set</h3>
+<div class="meta">
+<span class="pill low">low</span>
+<span>confidence: firm</span>
+ · CWE-1021 · OWASP A05:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/</code></p>
+<p>No Content-Security-Policy was returned, removing a key defence-in-depth control against injected script.</p>
+
+<p><b>Remediation:</b> Define a Content-Security-Policy; start in report-only mode and tighten script-src.</p>
+<p class="sub"><b>Evidence:</b> <code>0b34c13781eb…</code> </p>
+</div>
+
+<div class="finding low">
+<h3>Content-Security-Policy not set</h3>
+<div class="meta">
+<span class="pill low">low</span>
+<span>confidence: firm</span>
+ · CWE-1021 · OWASP A05:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/app.js</code></p>
+<p>No Content-Security-Policy was returned, removing a key defence-in-depth control against injected script.</p>
+
+<p><b>Remediation:</b> Define a Content-Security-Policy; start in report-only mode and tighten script-src.</p>
+<p class="sub"><b>Evidence:</b> <code>4e9767a1f873…</code> </p>
+</div>
+
+<div class="finding low">
+<h3>Content-Security-Policy not set</h3>
+<div class="meta">
+<span class="pill low">low</span>
+<span>confidence: firm</span>
+ · CWE-1021 · OWASP A05:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/fetch</code></p>
+<p>No Content-Security-Policy was returned, removing a key defence-in-depth control against injected script.</p>
+
+<p><b>Remediation:</b> Define a Content-Security-Policy; start in report-only mode and tighten script-src.</p>
+<p class="sub"><b>Evidence:</b> <code>f5a4ab98e2d8…</code> </p>
+</div>
+
+<div class="finding low">
+<h3>Content-Security-Policy not set</h3>
+<div class="meta">
+<span class="pill low">low</span>
+<span>confidence: firm</span>
+ · CWE-1021 · OWASP A05:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/go</code></p>
+<p>No Content-Security-Policy was returned, removing a key defence-in-depth control against injected script.</p>
+
+<p><b>Remediation:</b> Define a Content-Security-Policy; start in report-only mode and tighten script-src.</p>
+<p class="sub"><b>Evidence:</b> <code>024451ac18a5…</code> </p>
+</div>
+
+<div class="finding low">
+<h3>Content-Security-Policy not set</h3>
+<div class="meta">
+<span class="pill low">low</span>
+<span>confidence: firm</span>
+ · CWE-1021 · OWASP A05:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/greet</code></p>
+<p>No Content-Security-Policy was returned, removing a key defence-in-depth control against injected script.</p>
+
+<p><b>Remediation:</b> Define a Content-Security-Policy; start in report-only mode and tighten script-src.</p>
+<p class="sub"><b>Evidence:</b> <code>15c46b153080…</code> </p>
+</div>
+
+<div class="finding low">
+<h3>Content-Security-Policy not set</h3>
+<div class="meta">
+<span class="pill low">low</span>
+<span>confidence: firm</span>
+ · CWE-1021 · OWASP A05:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/item</code></p>
+<p>No Content-Security-Policy was returned, removing a key defence-in-depth control against injected script.</p>
+
+<p><b>Remediation:</b> Define a Content-Security-Policy; start in report-only mode and tighten script-src.</p>
+<p class="sub"><b>Evidence:</b> <code>d1dc9fee3d3e…</code> </p>
+</div>
+
+<div class="finding low">
+<h3>Content-Security-Policy not set</h3>
+<div class="meta">
+<span class="pill low">low</span>
+<span>confidence: firm</span>
+ · CWE-1021 · OWASP A05:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/search</code></p>
+<p>No Content-Security-Policy was returned, removing a key defence-in-depth control against injected script.</p>
+
+<p><b>Remediation:</b> Define a Content-Security-Policy; start in report-only mode and tighten script-src.</p>
+<p class="sub"><b>Evidence:</b> <code>4f23ef341af7…</code> </p>
+</div>
+
+<div class="finding low">
+<h3>Clickjacking protection not set</h3>
+<div class="meta">
+<span class="pill low">low</span>
+<span>confidence: firm</span>
+ · CWE-1021 · OWASP A05:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/</code></p>
+<p>Neither X-Frame-Options nor a CSP frame-ancestors directive was returned; the page can be framed.</p>
+
+<p><b>Remediation:</b> Set &#39;X-Frame-Options: DENY&#39; or a CSP &#39;frame-ancestors&#39; directive.</p>
+<p class="sub"><b>Evidence:</b> <code>0b34c13781eb…</code> </p>
+</div>
+
+<div class="finding low">
+<h3>Clickjacking protection not set</h3>
+<div class="meta">
+<span class="pill low">low</span>
+<span>confidence: firm</span>
+ · CWE-1021 · OWASP A05:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/app.js</code></p>
+<p>Neither X-Frame-Options nor a CSP frame-ancestors directive was returned; the page can be framed.</p>
+
+<p><b>Remediation:</b> Set &#39;X-Frame-Options: DENY&#39; or a CSP &#39;frame-ancestors&#39; directive.</p>
+<p class="sub"><b>Evidence:</b> <code>4e9767a1f873…</code> </p>
+</div>
+
+<div class="finding low">
+<h3>Clickjacking protection not set</h3>
+<div class="meta">
+<span class="pill low">low</span>
+<span>confidence: firm</span>
+ · CWE-1021 · OWASP A05:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/fetch</code></p>
+<p>Neither X-Frame-Options nor a CSP frame-ancestors directive was returned; the page can be framed.</p>
+
+<p><b>Remediation:</b> Set &#39;X-Frame-Options: DENY&#39; or a CSP &#39;frame-ancestors&#39; directive.</p>
+<p class="sub"><b>Evidence:</b> <code>f5a4ab98e2d8…</code> </p>
+</div>
+
+<div class="finding low">
+<h3>Clickjacking protection not set</h3>
+<div class="meta">
+<span class="pill low">low</span>
+<span>confidence: firm</span>
+ · CWE-1021 · OWASP A05:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/go</code></p>
+<p>Neither X-Frame-Options nor a CSP frame-ancestors directive was returned; the page can be framed.</p>
+
+<p><b>Remediation:</b> Set &#39;X-Frame-Options: DENY&#39; or a CSP &#39;frame-ancestors&#39; directive.</p>
+<p class="sub"><b>Evidence:</b> <code>024451ac18a5…</code> </p>
+</div>
+
+<div class="finding low">
+<h3>Clickjacking protection not set</h3>
+<div class="meta">
+<span class="pill low">low</span>
+<span>confidence: firm</span>
+ · CWE-1021 · OWASP A05:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/greet</code></p>
+<p>Neither X-Frame-Options nor a CSP frame-ancestors directive was returned; the page can be framed.</p>
+
+<p><b>Remediation:</b> Set &#39;X-Frame-Options: DENY&#39; or a CSP &#39;frame-ancestors&#39; directive.</p>
+<p class="sub"><b>Evidence:</b> <code>15c46b153080…</code> </p>
+</div>
+
+<div class="finding low">
+<h3>Clickjacking protection not set</h3>
+<div class="meta">
+<span class="pill low">low</span>
+<span>confidence: firm</span>
+ · CWE-1021 · OWASP A05:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/item</code></p>
+<p>Neither X-Frame-Options nor a CSP frame-ancestors directive was returned; the page can be framed.</p>
+
+<p><b>Remediation:</b> Set &#39;X-Frame-Options: DENY&#39; or a CSP &#39;frame-ancestors&#39; directive.</p>
+<p class="sub"><b>Evidence:</b> <code>d1dc9fee3d3e…</code> </p>
+</div>
+
+<div class="finding low">
+<h3>Clickjacking protection not set</h3>
+<div class="meta">
+<span class="pill low">low</span>
+<span>confidence: firm</span>
+ · CWE-1021 · OWASP A05:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/search</code></p>
+<p>Neither X-Frame-Options nor a CSP frame-ancestors directive was returned; the page can be framed.</p>
+
+<p><b>Remediation:</b> Set &#39;X-Frame-Options: DENY&#39; or a CSP &#39;frame-ancestors&#39; directive.</p>
+<p class="sub"><b>Evidence:</b> <code>4f23ef341af7…</code> </p>
+</div>
+
+<div class="finding info">
+<h3>X-Content-Type-Options not set</h3>
+<div class="meta">
+<span class="pill info">info</span>
+<span>confidence: firm</span>
+ · CWE-116 · OWASP A05:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/</code></p>
+<p>X-Content-Type-Options: nosniff was not returned; browsers may MIME-sniff responses.</p>
+
+<p><b>Remediation:</b> Return &#39;X-Content-Type-Options: nosniff&#39;.</p>
+<p class="sub"><b>Evidence:</b> <code>0b34c13781eb…</code> </p>
+</div>
+
+<div class="finding info">
+<h3>X-Content-Type-Options not set</h3>
+<div class="meta">
+<span class="pill info">info</span>
+<span>confidence: firm</span>
+ · CWE-116 · OWASP A05:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/app.js</code></p>
+<p>X-Content-Type-Options: nosniff was not returned; browsers may MIME-sniff responses.</p>
+
+<p><b>Remediation:</b> Return &#39;X-Content-Type-Options: nosniff&#39;.</p>
+<p class="sub"><b>Evidence:</b> <code>4e9767a1f873…</code> </p>
+</div>
+
+<div class="finding info">
+<h3>X-Content-Type-Options not set</h3>
+<div class="meta">
+<span class="pill info">info</span>
+<span>confidence: firm</span>
+ · CWE-116 · OWASP A05:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/fetch</code></p>
+<p>X-Content-Type-Options: nosniff was not returned; browsers may MIME-sniff responses.</p>
+
+<p><b>Remediation:</b> Return &#39;X-Content-Type-Options: nosniff&#39;.</p>
+<p class="sub"><b>Evidence:</b> <code>f5a4ab98e2d8…</code> </p>
+</div>
+
+<div class="finding info">
+<h3>X-Content-Type-Options not set</h3>
+<div class="meta">
+<span class="pill info">info</span>
+<span>confidence: firm</span>
+ · CWE-116 · OWASP A05:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/go</code></p>
+<p>X-Content-Type-Options: nosniff was not returned; browsers may MIME-sniff responses.</p>
+
+<p><b>Remediation:</b> Return &#39;X-Content-Type-Options: nosniff&#39;.</p>
+<p class="sub"><b>Evidence:</b> <code>024451ac18a5…</code> </p>
+</div>
+
+<div class="finding info">
+<h3>X-Content-Type-Options not set</h3>
+<div class="meta">
+<span class="pill info">info</span>
+<span>confidence: firm</span>
+ · CWE-116 · OWASP A05:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/greet</code></p>
+<p>X-Content-Type-Options: nosniff was not returned; browsers may MIME-sniff responses.</p>
+
+<p><b>Remediation:</b> Return &#39;X-Content-Type-Options: nosniff&#39;.</p>
+<p class="sub"><b>Evidence:</b> <code>15c46b153080…</code> </p>
+</div>
+
+<div class="finding info">
+<h3>X-Content-Type-Options not set</h3>
+<div class="meta">
+<span class="pill info">info</span>
+<span>confidence: firm</span>
+ · CWE-116 · OWASP A05:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/item</code></p>
+<p>X-Content-Type-Options: nosniff was not returned; browsers may MIME-sniff responses.</p>
+
+<p><b>Remediation:</b> Return &#39;X-Content-Type-Options: nosniff&#39;.</p>
+<p class="sub"><b>Evidence:</b> <code>d1dc9fee3d3e…</code> </p>
+</div>
+
+<div class="finding info">
+<h3>X-Content-Type-Options not set</h3>
+<div class="meta">
+<span class="pill info">info</span>
+<span>confidence: firm</span>
+ · CWE-116 · OWASP A05:2021
+</div>
+<p style="margin:2px 0"><b>Location:</b> <code>http://127.0.0.1:9095/search</code></p>
+<p>X-Content-Type-Options: nosniff was not returned; browsers may MIME-sniff responses.</p>
+
+<p><b>Remediation:</b> Return &#39;X-Content-Type-Options: nosniff&#39;.</p>
+<p class="sub"><b>Evidence:</b> <code>4f23ef341af7…</code> </p>
+</div>
+
+<footer>Generated by provenstrike 0.5.0 — autonomous, evidence-backed penetration testing. Findings marked “confirmed” were reproduced with a fresh random marker and a passing negative control.</footer>
+</div></body></html>
